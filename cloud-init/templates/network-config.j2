@@ -1,0 +1,25 @@
+network:
+  version: 2
+  ethernets:
+    mgmt:
+      match:
+        macaddress: "{{ mgmt_mac }}"
+      dhcp4: true
+      dhcp4-overrides:
+        route-metric: 1000
+{%- for iface in lab_interfaces %}
+    {{ iface.name }}:
+      match:
+        macaddress: "{{ iface.mac }}"
+      addresses:
+        - {{ iface.ip }}
+      optional: true
+{%- if iface.routes %}
+      routes:
+{%- for route in iface.routes %}
+        - to: {{ route.to }}
+          via: {{ route.via }}
+          metric: 100
+{%- endfor %}
+{%- endif %}
+{%- endfor %}

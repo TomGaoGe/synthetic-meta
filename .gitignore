@@ -1,0 +1,26 @@
+# Build artifacts
+build/
+
+# Generated SSH config
+host-ssh/config.generated
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Disk images and ISOs
+*.qcow2
+*.iso
+*.img
+*.dmg
+
+# macOS
+.DS_Store
+
+# Editor
+*.swp
+*.swo
+*~
+.vscode/
+.idea/

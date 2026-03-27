@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(find /Users/microowave/Documents/VScode/CMU/Capstone -name *test* -o -name *README*)",
+      "Bash(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR -i ~/.ssh/id_ed25519 -p 2201 labuser@localhost \"echo ok\")",
+      "Bash(echo \"exit: $?\")",
+      "Bash(ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR -i ~/.ssh/id_ed25519 -p 2202 labuser@localhost \"echo ok\")"
+    ]
+  }
+}
