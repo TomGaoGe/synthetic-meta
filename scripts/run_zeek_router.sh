@@ -32,12 +32,13 @@ scp -F "$SSH_CONFIG" "${REPO_ROOT}/zeek/policy/json-logs.zeek" "router:~/json-lo
 $SSH_CMD "sudo mv ~/json-logs.zeek ${ZEEK_POLICY_DIR}/json-logs.zeek"
 
 # ── Start Zeek ────────────────────────────────────────────────────────────────
+# Brace group: plain `cd && nohup zeek ... &` backgrounds `(cd && nohup zeek)`, so SSH blocks.
 log_info "Starting Zeek on router (interface: any)..."
-$SSH_CMD "sudo bash -c 'cd ${ZEEK_LOG_DIR} && nohup /opt/zeek/bin/zeek -i any -C ${ZEEK_POLICY_DIR}/json-logs.zeek > /tmp/zeek-stdout.log 2>&1 & echo \$! > ${ZEEK_PID_FILE}'"
+$SSH_CMD "sudo bash -c 'cd ${ZEEK_LOG_DIR} && { nohup /opt/zeek/bin/zeek -i any -C ${ZEEK_POLICY_DIR}/json-logs.zeek > /tmp/zeek-stdout.log 2>&1 & echo \$! > ${ZEEK_PID_FILE}; }'"
 
 # ── Verify ────────────────────────────────────────────────────────────────────
 sleep 2
-if $SSH_CMD "test -f ${ZEEK_PID_FILE} && kill -0 \$(cat ${ZEEK_PID_FILE}) 2>/dev/null"; then
+if $SSH_CMD "test -f ${ZEEK_PID_FILE} && sudo kill -0 \$(cat ${ZEEK_PID_FILE}) 2>/dev/null"; then
     PID="$($SSH_CMD "cat ${ZEEK_PID_FILE}")"
     log_ok "Zeek running on router (PID: ${PID})"
 else

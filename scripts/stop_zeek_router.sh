@@ -22,7 +22,7 @@ $SSH_CMD "sudo kill ${PID} 2>/dev/null || true"
 
 # Wait for Zeek to exit and flush logs
 for i in $(seq 1 15); do
-    if ! $SSH_CMD "kill -0 ${PID} 2>/dev/null"; then
+    if ! $SSH_CMD "sudo kill -0 ${PID} 2>/dev/null"; then
         break
     fi
     sleep 1
