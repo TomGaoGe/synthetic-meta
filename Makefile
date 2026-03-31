@@ -128,7 +128,7 @@ deploy: ## Deploy server and client apps to VMs
 .PHONY: start-server
 start-server: ## Start HTTP demo server on server VM
 	@echo "[INFO] Starting HTTP server on server VM (port 8080)..."
-	@bash $(SCRIPTS)/ssh_vm.sh server "pkill -f 'python3.*app.py' 2>/dev/null || true"
+	@bash $(SCRIPTS)/ssh_vm.sh server "pkill -f '[p]ython3 /home/labuser/app.py' 2>/dev/null || true"
 	@bash $(SCRIPTS)/ssh_vm.sh server "nohup python3 /home/labuser/app.py > /tmp/server.log 2>&1 &"
 	@sleep 1
 	@bash $(SCRIPTS)/ssh_vm.sh server "curl -sf http://localhost:8080/hello >/dev/null" \
