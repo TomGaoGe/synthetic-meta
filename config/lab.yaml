@@ -74,6 +74,12 @@ lab:
       hostname: router
       ssh_port_forward: 2202
       ip_forwarding: true
+      os:
+        arch: amd64
+        cloud_image_url: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img"
+        cloud_image_file: "ubuntu-24.04-server-cloudimg-amd64.img"
+      cloud_init:
+        package_update: true
       interfaces:
         - network: mgmt
           mac: "52:54:00:00:00:02"

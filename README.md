@@ -35,14 +35,18 @@ separate L2 segments.
 | `config/lab.yaml` | Lab-wide defaults, networks, VM definitions (IPs, MACs, routes, ports). |
 | `config/vm/<name>.yaml` | Optional per-VM overrides (CPU, RAM, disk, …). |
 | `cloud-init/templates/*.j2` | Jinja templates for `user-data`, `meta-data`, `network-config`. |
-| `scripts/` | Bash automation: bootstrap, `create_vm.sh`, `start_vm.sh`, `wait_for_ssh.sh`, tests, SSH helpers. |
+| `scripts/` | Bash automation: bootstrap, `create_vm.sh`, `start_vm.sh`, `wait_for_ssh.sh`, Zeek demo scripts, tests, SSH helpers. |
 | `scripts/render_cloud_init.py` | Renders templates from `lab.yaml` (+ VM overrides) into `build/<vm>/`. |
 | `build/` | **Generated** (typically gitignored): per-VM `disk.qcow2`, `seed.iso`, rendered cloud-init, AppleScript logs. |
-| `build/images/` | Downloaded Ubuntu cloud base image (after `make bootstrap`). |
+| `build/images/` | Downloaded Ubuntu cloud images — ARM64 and AMD64 (after `make bootstrap`). |
 | `host-ssh/config.generated` | SSH client config for `ssh client` / `ssh router` / `ssh server`. |
-| `docs/` | Architecture and troubleshooting (`docs/architecture.md`, `docs/troubleshooting.md`). |
+| `docs/` | Architecture, troubleshooting, and platform notes. |
+| `server/app.py` | Minimal HTTP server for the Zeek demo (deployed to server VM). |
+| `client/client_demo.py` | HTTP client script for the Zeek demo (deployed to client VM). |
+| `zeek/policy/` | Zeek policy scripts (e.g. `json-logs.zeek` for JSON log output). |
+| `build/zeek-logs/` | Collected Zeek logs after running the demo (generated). |
 | `Makefile` | Entry points: `bootstrap`, `up`, `start`, `wait-ssh`, `test`, `destroy`, … |
-| `bootstrap.sh` | Installs `cdrtools`, `qemu` (for `qemu-img`), `pip3` packages `pyyaml` / `jinja2`, cloud image, `utmctl` symlink. |
+| `bootstrap.sh` | Installs `cdrtools`, `qemu` (for `qemu-img`), `pip3` packages `pyyaml` / `jinja2`, cloud images (ARM64 + AMD64), `utmctl` symlink. |
 | `requirements.txt` | Optional pin list for Python deps used by `render_cloud_init.py`. |
 
 ---
@@ -63,18 +67,19 @@ Everything else is installed automatically by `make bootstrap`.
 ```bash
 cd /path/to/Capstone
 
-# Install host deps, download the Ubuntu cloud image (~600 MB), symlink utmctl
+# Install host deps, download Ubuntu cloud images (ARM64 + AMD64, ~1.2 GB total),
+# symlink utmctl
 make bootstrap
 
 # Create all three VMs, boot them, and wait until SSH is reachable
 make up
 ```
 
-`make up` usually finishes in about 1–2 minutes on the first run: default
-cloud-init skips `apt` dist-upgrade and does not force a reboot, and
-`wait-ssh` waits until `cloud-init status` is `done` so SSH is stable. If you
-turn updates or `reboot_after_provision` on in `config/lab.yaml`, allow several
-more minutes. When it finishes you'll see:
+`make up` usually finishes in about 1–2 minutes for the ARM64 VMs (client,
+server). The **router is AMD64** (required for Zeek) and runs under QEMU TCG
+emulation, so it takes **3–5 minutes** to boot. Default cloud-init skips `apt`
+dist-upgrade and does not force a reboot; `wait-ssh` waits until
+`cloud-init status` is `done` so SSH is stable. When it finishes you'll see:
 
 ```
 All VMs are up and reachable via SSH.
@@ -86,6 +91,18 @@ Run the validation suite to confirm everything works:
 ```bash
 make test
 ```
+
+### Installing Zeek (one-time)
+
+After the VMs are up, install Zeek on the router:
+
+```bash
+make install-zeek
+```
+
+This adds the Zeek APT repository and installs Zeek on the AMD64 router VM.
+Expect **5–10 minutes** due to emulation overhead. Only needs to run once (or
+after `make rebuild`).
 
 ---
 
@@ -164,6 +181,39 @@ Validates: SSH reachability, hostnames, ping between all pairs (including
 client ↔ server through the router), route tables, and IP forwarding on the
 router. Prints a pass/fail summary.
 
+### Running the Zeek Demo
+
+Once Zeek is installed (`make install-zeek`), run the full end-to-end demo:
+
+```bash
+make demo
+```
+
+This single command:
+
+1. Verifies the router is running x86_64 (`check-platform`)
+2. Deploys `server/app.py` and `client/client_demo.py` to VMs (`deploy`)
+3. Starts the HTTP server on the server VM (`start-server`)
+4. Starts Zeek capture on the router (`start-zeek`)
+5. Runs the client script which sends GET/POST requests through the router (`run-client`)
+6. Stops Zeek and flushes logs (`stop-zeek`)
+7. Copies Zeek logs to `build/zeek-logs/` on the host (`collect-logs`)
+8. Verifies `conn.log` and `http.log` contain the expected traffic (`verify`)
+
+You can also run individual steps:
+
+```bash
+make deploy         # SCP apps to VMs
+make start-server   # start HTTP server on server VM
+make start-zeek     # start Zeek on router
+make run-client     # send demo requests from client
+make stop-zeek      # stop Zeek on router
+make collect-logs   # SCP Zeek logs to host
+make verify         # check logs match expected traffic
+```
+
+Collected logs are in `build/zeek-logs/` (JSON format, one entry per line).
+
 ### Rebuilding from Scratch
 
 ```bash
@@ -199,23 +249,39 @@ make up             # recreate everything fresh
 | `make test` | Run connectivity and configuration tests |
 | `make status` | Show VM statuses |
 | `make ssh-config` | Regenerate host SSH config |
+| **Zeek Demo** | |
+| `make check-platform` | Verify router VM is running x86_64 |
+| `make install-zeek` | Install Zeek on the router (one-time, slow) |
+| `make deploy` | Deploy server and client apps to VMs |
+| `make start-server` | Start HTTP demo server on server VM |
+| `make start-zeek` | Start Zeek capture on router |
+| `make run-client` | Run client demo requests |
+| `make stop-zeek` | Stop Zeek capture on router |
+| `make collect-logs` | Copy Zeek logs from router to host |
+| `make verify` | Verify Zeek logs contain expected traffic |
+| `make demo` | Run the full Zeek demo end-to-end |
 
 ---
 
 ## VM Details
 
-| VM | Lab IP(s) | SSH Port | Role |
-|----|-----------|----------|------|
-| **client** | 10.10.1.2 (netA) | 2201 | End host on netA |
-| **router** | 10.10.1.1 (netA), 10.10.2.1 (netB) | 2202 | Forwarding gateway between netA and netB |
-| **server** | 10.10.2.2 (netB) | 2203 | End host on netB |
+| VM | Lab IP(s) | SSH Port | Role | Arch |
+|----|-----------|----------|------|------|
+| **client** | 10.10.1.2 (netA) | 2201 | End host on netA | ARM64 |
+| **router** | 10.10.1.1 (netA), 10.10.2.1 (netB) | 2202 | Forwarding gateway + Zeek observer | **AMD64** |
+| **server** | 10.10.2.2 (netB) | 2203 | End host on netB | ARM64 |
 
 - **Username:** `labuser`
 - **Auth:** SSH key (`~/.ssh/id_ed25519`)
-- **OS:** Ubuntu Server 24.04 ARM64
+- **OS:** Ubuntu Server 24.04 (ARM64 for client/server, AMD64 for router)
 - **Specs:** 2 vCPU, 2 GB RAM, 20 GB disk (configurable in `config/lab.yaml`)
 - **Router extras:** IP forwarding enabled, `tcpdump`, `nftables`, `iptables`
-  pre-installed, systemd service placeholder for packet logging
+  pre-installed, Zeek installed via `make install-zeek`
+
+> **Why AMD64 for the router?** Zeek does not provide ARM64 packages. The
+> router runs under QEMU TCG software emulation on Apple Silicon, which is
+> slower (~5-10x) but fully functional. See
+> [docs/platform-notes.md](docs/platform-notes.md) for details.
 
 ### Routing model
 
@@ -241,10 +307,13 @@ Per-VM overrides can be placed in `config/vm/<name>.yaml`.
 ### Changing the Guest OS
 
 1. Edit `config/lab.yaml`:
-   - `lab.defaults.os.cloud_image_url` — URL of an ARM64 cloud image (qcow2)
-   - `lab.defaults.os.cloud_image_file` — local filename
+   - `lab.defaults.os` — default arch, cloud image URL, and filename (applies to all VMs without an override)
+   - `lab.vms.<name>.os` — per-VM override (e.g. the router uses AMD64)
 2. The cloud image must support cloud-init with NoCloud datasource.
-3. Re-run `make bootstrap` to download the new image, then `make rebuild`.
+3. Re-run `make bootstrap` to download any new images, then `make rebuild`.
+
+Individual VMs can use different architectures. The framework automatically
+selects the correct QEMU backend (hypervisor for native, TCG for cross-arch).
 
 ### Cloud-init and SSH reliability (`lab.defaults.cloud_init`)
 
@@ -276,8 +345,9 @@ Then `make rebuild` to apply.
 
 ## Architecture (summary)
 
-- **Backend**: QEMU with hypervisor acceleration (not Apple Virtualization-only
-  mode) so custom netdevs can be injected.
+- **Backend**: QEMU with hypervisor acceleration for native-arch VMs (ARM64)
+  and TCG software emulation for cross-arch VMs (AMD64 router). Not Apple
+  Virtualization-only mode, so custom netdevs can be injected.
 - **NICs**: UTM’s own network interface list is cleared; **every** NIC is added
   via **QEMU additional arguments** (workaround for an AppleScript port-forward
   bug). That includes user networking + `hostfwd` for SSH
@@ -303,6 +373,7 @@ See [docs/architecture.md](docs/architecture.md) for diagrams and data flow.
 |----------|----------|
 | [docs/architecture.md](docs/architecture.md) | Repo layout, data flow, QEMU networking (TCP lab sockets), cloud-init, sandbox drives, `wait_for_ssh` phases. |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | UTM/SSH/cloud-init issues, seed EPERM, routing mistakes, lab port checks. |
+| [docs/platform-notes.md](docs/platform-notes.md) | AMD64 router requirement, mixed-architecture setup, performance notes, adaptation guide. |
 
 ## Troubleshooting
 
@@ -349,6 +420,9 @@ cloud-init status
    `reboot_after_provision` in `lab.defaults.cloud_init` lengthens first boot;
    increase the `wait_for_ssh.sh` timeout if needed (second argument).
 5. **UTM.app must be running** — `utmctl` communicates with UTM via IPC.
+6. **AMD64 router emulation is slow** — the router runs under QEMU TCG
+   emulation (~5-10x slower than native). Boot takes 3-5 minutes and Zeek
+   installation takes 5-10 minutes. See [docs/platform-notes.md](docs/platform-notes.md).
 
 ## v2 Improvements
 

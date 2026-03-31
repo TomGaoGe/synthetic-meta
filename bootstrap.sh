@@ -70,22 +70,36 @@ else
     log_ok "SSH public key exists: ${SSH_KEY_PATH}"
 fi
 
-# ── Download cloud image ──────────────────────────────────────────────────────
-IMAGE_URL="$(yaml_get "${CONFIG_FILE}" '.lab.defaults.os.cloud_image_url')"
-IMAGE_FILE="$(yaml_get "${CONFIG_FILE}" '.lab.defaults.os.cloud_image_file')"
+# ── Download cloud images ─────────────────────────────────────────────────────
+# Gather all unique cloud images (defaults + per-VM overrides)
 IMAGE_DIR="${BUILD_DIR}/images"
-IMAGE_PATH="${IMAGE_DIR}/${IMAGE_FILE}"
-
 mkdir -p "${IMAGE_DIR}"
 
-if [[ -f "$IMAGE_PATH" ]]; then
-    log_ok "Cloud image already downloaded: ${IMAGE_PATH}"
-else
-    log_info "Downloading cloud image (this may take a few minutes)..."
-    log_info "  URL: ${IMAGE_URL}"
-    curl -L --progress-bar -o "${IMAGE_PATH}" "${IMAGE_URL}"
-    log_ok "Cloud image downloaded: ${IMAGE_PATH} ($(du -h "${IMAGE_PATH}" | cut -f1))"
-fi
+python3 -c "
+import yaml
+with open('${CONFIG_FILE}') as f:
+    lab = yaml.safe_load(f)['lab']
+images = {}
+d = lab['defaults']['os']
+images[d['cloud_image_file']] = d['cloud_image_url']
+for vm in lab.get('vms', {}).values():
+    if 'os' in vm:
+        vos = vm['os']
+        if 'cloud_image_file' in vos and 'cloud_image_url' in vos:
+            images[vos['cloud_image_file']] = vos['cloud_image_url']
+for f, u in images.items():
+    print(f'{f} {u}')
+" | while read -r img_file img_url; do
+    img_path="${IMAGE_DIR}/${img_file}"
+    if [[ -f "$img_path" ]]; then
+        log_ok "Cloud image already downloaded: ${img_path}"
+    else
+        log_info "Downloading cloud image: ${img_file}..."
+        log_info "  URL: ${img_url}"
+        curl -L --progress-bar -o "${img_path}" "${img_url}"
+        log_ok "Cloud image downloaded: ${img_path} ($(du -h "${img_path}" | cut -f1))"
+    fi
+done
 
 # ── Validate ───────────────────────────────────────────────────────────────────
 log_info "Running environment validation..."

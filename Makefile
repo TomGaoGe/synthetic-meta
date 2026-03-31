@@ -3,6 +3,7 @@ SHELL := /bin/bash
 
 SCRIPTS  := scripts
 VMS      := router client server
+SSH_CFG  := host-ssh/config.generated
 
 # ── Meta ──────────────────────────────────────────────────────────────────────
 .PHONY: help
@@ -106,3 +107,55 @@ status: ## Show VM statuses
 		st=$$(/Applications/UTM.app/Contents/MacOS/utmctl status "$$vm" 2>/dev/null | awk '{print $$NF}' || echo "not found"); \
 		printf '%-12s %s\n' "$$vm" "$$st"; \
 	done
+
+# ── Zeek Demo ────────────────────────────────────────────────────────────────
+.PHONY: check-platform
+check-platform: ## Verify router VM is running x86_64
+	@bash $(SCRIPTS)/check_architecture.sh
+
+.PHONY: install-zeek
+install-zeek: ## Install Zeek on the router VM (takes several minutes)
+	@bash $(SCRIPTS)/install_zeek_router.sh
+
+.PHONY: deploy
+deploy: ## Deploy server and client apps to VMs
+	@echo "[INFO] Deploying server/app.py to server VM..."
+	@scp -F $(SSH_CFG) server/app.py server:/home/labuser/app.py
+	@echo "[INFO] Deploying client/client_demo.py to client VM..."
+	@scp -F $(SSH_CFG) client/client_demo.py client:/home/labuser/client_demo.py
+	@echo "[OK]   Apps deployed."
+
+.PHONY: start-server
+start-server: ## Start HTTP demo server on server VM
+	@echo "[INFO] Starting HTTP server on server VM (port 8080)..."
+	@bash $(SCRIPTS)/ssh_vm.sh server "pkill -f 'python3.*app.py' 2>/dev/null || true"
+	@bash $(SCRIPTS)/ssh_vm.sh server "nohup python3 /home/labuser/app.py > /tmp/server.log 2>&1 &"
+	@sleep 1
+	@bash $(SCRIPTS)/ssh_vm.sh server "curl -sf http://localhost:8080/hello >/dev/null" \
+		&& echo "[OK]   Server is running on port 8080" \
+		|| echo "[WARN] Server may not be ready yet"
+
+.PHONY: start-zeek
+start-zeek: ## Start Zeek capture on router
+	@bash $(SCRIPTS)/run_zeek_router.sh
+
+.PHONY: run-client
+run-client: ## Run client demo requests through the network
+	@bash $(SCRIPTS)/ssh_vm.sh client "python3 /home/labuser/client_demo.py"
+
+.PHONY: stop-zeek
+stop-zeek: ## Stop Zeek capture on router
+	@bash $(SCRIPTS)/stop_zeek_router.sh
+
+.PHONY: collect-logs
+collect-logs: ## Collect Zeek logs from router to host
+	@bash $(SCRIPTS)/collect_zeek_logs.sh
+
+.PHONY: verify
+verify: ## Verify Zeek logs contain expected traffic
+	@python3 $(SCRIPTS)/verify_logs.py
+
+.PHONY: demo
+demo: check-platform deploy start-server start-zeek run-client stop-zeek collect-logs verify ## Run the full Zeek demo end-to-end
+	@echo ""
+	@echo "Zeek demo complete. Logs in build/zeek-logs/"

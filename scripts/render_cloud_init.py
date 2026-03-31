@@ -37,9 +37,11 @@ def resolve_ssh_key(path_str: str) -> str:
 
 def build_template_vars(lab: dict, vm_name: str, overrides: dict) -> dict:
     defaults = lab["defaults"]
-    cloud_init = defaults.get("cloud_init") or {}
     vm = lab["vms"][vm_name]
     networks = lab["networks"]
+    cloud_init = dict(defaults.get("cloud_init") or {})
+    # Per-VM cloud_init overrides (e.g. router needs package_update: true)
+    cloud_init.update(vm.get("cloud_init") or {})
 
     cpu = overrides.get("cpu", vm.get("cpu", defaults["cpu"]))
     memory = overrides.get("memory", vm.get("memory", defaults["memory"]))

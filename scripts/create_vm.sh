@@ -25,7 +25,7 @@ if vm_exists "$VM_NAME"; then
 fi
 
 # ── Read config ────────────────────────────────────────────────────────────────
-IMAGE_FILE="$(yaml_get "$CONFIG_FILE" '.lab.defaults.os.cloud_image_file')"
+IMAGE_FILE="$(yaml_get "$CONFIG_FILE" ".lab.vms.${VM_NAME}.os.cloud_image_file" 2>/dev/null || yaml_get "$CONFIG_FILE" '.lab.defaults.os.cloud_image_file')"
 BASE_IMAGE="${BUILD_DIR}/images/${IMAGE_FILE}"
 require_file "$BASE_IMAGE" "Base cloud image"
 
@@ -33,6 +33,21 @@ CPU="$(yaml_get  "$CONFIG_FILE" ".lab.vms.${VM_NAME}.cpu"  2>/dev/null || yaml_g
 MEM="$(yaml_get  "$CONFIG_FILE" ".lab.vms.${VM_NAME}.memory" 2>/dev/null || yaml_get "$CONFIG_FILE" '.lab.defaults.memory')"
 DISK="$(yaml_get "$CONFIG_FILE" ".lab.vms.${VM_NAME}.disk"   2>/dev/null || yaml_get "$CONFIG_FILE" '.lab.defaults.disk')"
 SSH_PORT="$(yaml_get "$CONFIG_FILE" ".lab.vms.${VM_NAME}.ssh_port_forward")"
+
+# ── Per-VM architecture ───────────────────────────────────────────────────────
+VM_ARCH="$(yaml_get "$CONFIG_FILE" ".lab.vms.${VM_NAME}.os.arch" 2>/dev/null || yaml_get "$CONFIG_FILE" '.lab.defaults.os.arch')"
+case "$VM_ARCH" in
+    arm64)  UTM_ARCH="aarch64" ;;
+    amd64)  UTM_ARCH="x86_64"  ;;
+    *)      die "Unsupported architecture: $VM_ARCH" ;;
+esac
+HOST_ARCH="$(uname -m)"   # arm64 on Apple Silicon
+if [[ "$VM_ARCH" == "arm64" && "$HOST_ARCH" == "arm64" ]]; then
+    USE_HYPERVISOR="true"
+else
+    USE_HYPERVISOR="false"
+    log_info "Cross-architecture VM (${VM_ARCH} on ${HOST_ARCH}): using QEMU TCG emulation"
+fi
 
 # ── Prepare disk ───────────────────────────────────────────────────────────────
 mkdir -p "$VM_BUILD"
@@ -115,12 +130,12 @@ tell application "UTM"
     set seedIso to POSIX file "${SEED_ISO_ABS}"
 
     -- Boot disk first, then NoCloud seed (UTM bookmarks both for the sandbox)
-    set vm to make new virtual machine with properties {backend:qemu, configuration:{name:"${VM_NAME}", architecture:"aarch64", drives:{{source:cloudImg}, {source:seedIso}}}}
+    set vm to make new virtual machine with properties {backend:qemu, configuration:{name:"${VM_NAME}", architecture:"${UTM_ARCH}", drives:{{source:cloudImg}, {source:seedIso}}}}
 
     set config to configuration of vm
     set memory of config to ${MEM}
     set cpu cores of config to ${CPU}
-    set hypervisor of config to true
+    set hypervisor of config to ${USE_HYPERVISOR}
     set uefi of config to true
 
     -- Remove UTM-managed networking; we handle it entirely via QEMU args
