@@ -8,7 +8,9 @@
       "Bash(cat /Users/microowave/Documents/VScode/CMU/Capstone/cloud-init/templates/*.j2)",
       "Bash(git:*)",
       "Bash(find /Users/microowave/Documents/VScode/CMU/Capstone -type d ! -path */.* ! -path */__pycache__ ! -path */build/images)",
-      "Bash(chmod:*)"
+      "Bash(chmod:*)",
+      "Bash(python3 -c ' *)",
+      "Bash(python3)"
     ]
   }
 }

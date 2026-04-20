@@ -1,0 +1,102 @@
+lab:
+  name: capstone-lab
+  domain: lab.local
+
+  # ── Default VM settings (overridable per-VM) ───────────────────────────────
+  defaults:
+    # First-boot cloud-init: off by default = faster, more reliable SSH (no
+    # dist-upgrade, no forced reboot). Enable updates/reboot for a "full" lab.
+    cloud_init:
+      package_update: false
+      package_upgrade: false
+      reboot_after_provision: false
+    os:
+      family: ubuntu
+      version: "24.04"
+      arch: amd64
+      cloud_image_url: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img"
+      cloud_image_file: "ubuntu-24.04-server-cloudimg-amd64.img"
+    cpu: 2
+    memory: 2048          # MiB
+    disk: 20480           # MiB (20 GB)
+    user:
+      name: labuser
+      shell: /bin/bash
+      ssh_public_key_path: "~/.ssh/id_ed25519.pub"
+    packages:
+      - openssh-server
+      - qemu-guest-agent
+      - net-tools
+      - iputils-ping
+      - traceroute
+      - curl
+      - wget
+
+  # ── Network definitions ────────────────────────────────────────────────────
+  networks:
+    mgmt:
+      description: "Management – VirtualBox NAT with host port forwarding for SSH"
+      type: nat
+    netA:
+      description: "Client ↔ Router segment (VirtualBox internal network)"
+      type: intnet
+      intnet_name: "lab-netA"
+      subnet: "10.10.1.0/24"
+      gateway: "10.10.1.1"
+    netB:
+      description: "Router ↔ Server segment (VirtualBox internal network)"
+      type: intnet
+      intnet_name: "lab-netB"
+      subnet: "10.10.2.0/24"
+      gateway: "10.10.2.1"
+
+  # ── Virtual machines ───────────────────────────────────────────────────────
+  vms:
+    client:
+      hostname: client
+      ssh_port_forward: 2201
+      interfaces:
+        - network: mgmt
+          mac: "52:54:00:00:00:01"
+        - network: netA
+          mac: "52:54:00:01:01:02"
+          ip: "10.10.1.2/24"
+      # Lab subnets via router only. Default route stays on mgmt (NAT) so apt
+      # and outbound traffic work; a second default via the lab NIC breaks
+      # netplan/systemd-networkd on Ubuntu 24.04.
+      routes:
+        - to: "10.10.2.0/24"
+          via: "10.10.1.1"
+
+    router:
+      hostname: router
+      ssh_port_forward: 2202
+      ip_forwarding: true
+      cloud_init:
+        package_update: true
+      interfaces:
+        - network: mgmt
+          mac: "52:54:00:00:00:02"
+        - network: netA
+          mac: "52:54:00:01:01:01"
+          ip: "10.10.1.1/24"
+        - network: netB
+          mac: "52:54:00:02:02:01"
+          ip: "10.10.2.1/24"
+      packages_extra:
+        - iptables
+        - nftables
+        - tcpdump
+
+    server:
+      hostname: server
+      ssh_port_forward: 2203
+      interfaces:
+        - network: mgmt
+          mac: "52:54:00:00:00:03"
+        - network: netB
+          mac: "52:54:00:02:02:02"
+          ip: "10.10.2.2/24"
+      routes:
+        - to: "10.10.1.0/24"
+          via: "10.10.2.1"
