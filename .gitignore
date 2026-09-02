@@ -26,5 +26,6 @@ __pycache__/
 *~
 .vscode/
 .idea/
+.claude/
 
 gan/data/*
