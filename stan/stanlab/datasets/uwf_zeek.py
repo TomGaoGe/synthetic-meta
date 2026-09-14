@@ -188,6 +188,14 @@ class UwfZeekAdapter(DatasetAdapter):
 
     # ── emit ──────────────────────────────────────────────────────────────────
 
+    def to_canonical_frame(self, native):
+        """Native schema -> canonical. The read-side inverse of :meth:`emit`.
+
+        Used to load generated output back for comparison; ``load`` goes through
+        files, this takes a frame already in memory.
+        """
+        return self.finalize(self._to_canonical(native))
+
     def emit(self, canonical, template, seed=42):
         """Rebuild the native UWF schema from generated canonical flows."""
         n = len(canonical)

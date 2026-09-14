@@ -78,6 +78,7 @@ def run(config, dataset, out_dir, selection=None, anchor_ip=None, max_rows=None,
         "row_width": (window + 2) * DIM,
         "n_flows": int(len(canonical)),
         "clipped": clipped,
+        "anchor_ip": anchor_ip,
         "anchor_mode": anchor_mode if anchor_ip else None,
         "overlay": overlay,
         "overlay_report": overlay_report,
@@ -90,6 +91,41 @@ def run(config, dataset, out_dir, selection=None, anchor_ip=None, max_rows=None,
 
     logger.info("Prepared %d rows -> %s", n_rows, train_csv)
     return meta
+
+
+def load_canonical(config, meta, data_root=None):
+    """Replay the selection recorded in ``selection.json``.
+
+    Returns the same canonical frame ``run`` built — anchor filter and overlay
+    included — so a trained run can be compared against its own training data
+    without re-specifying how it was assembled.
+    """
+    adapter = get_adapter(meta["dataset"])
+    ds_config = config.dataset_config(meta["dataset"])
+    root = resolve(data_root or meta.get("data_root") or ds_config.get("data_root", "data"))
+    anchor, mode = meta.get("anchor_ip"), meta.get("anchor_mode") or "source"
+
+    canonical = adapter.load(root, **meta["selection"])
+    if anchor:
+        canonical = filter_anchor(canonical, anchor, mode=mode)
+    if meta.get("overlay"):
+        second = adapter.load(root, **{**meta["selection"], **meta["overlay"]})
+        if anchor:
+            second = filter_anchor(second, anchor, mode=mode)
+        snap = (meta.get("overlay_report") or {}).get("snap", "day")
+        canonical, _ = align_onto(canonical, second, snap=snap)
+
+    # A replay that silently reconstructs different data than the run was
+    # trained on produces plausible-looking but meaningless comparisons, so
+    # verify the row count rather than trusting the metadata to be complete.
+    expected = meta.get("n_flows")
+    if expected and len(canonical) != expected:
+        raise ValueError(
+            f"Replaying {SELECTION_JSON} produced {len(canonical)} flows, but this run was "
+            f"trained on {expected}. The metadata is probably from an older preprocess "
+            f"(missing anchor_ip or overlay); re-run preprocess and train to regenerate it."
+        )
+    return canonical
 
 
 def load_template(config, meta, data_root=None, limit=50_000):

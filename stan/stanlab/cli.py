@@ -4,9 +4,9 @@ import argparse
 import logging
 import sys
 
-from stanlab import datasets, generate, preprocess, train
+from stanlab import datasets, generate, preprocess, train, visualize
 from stanlab.config import Config
-from stanlab.paths import GENERATED_DIR, PREPARED_DIR, RUNS_DIR, resolve
+from stanlab.paths import FIGURES_DIR, GENERATED_DIR, PREPARED_DIR, RUNS_DIR, resolve
 
 
 def _parse_selection(pairs):
@@ -85,6 +85,14 @@ def build_parser():
                    help="Write the canonical schema instead of the dataset's native one")
     p.add_argument("--seed", type=int)
 
+    # ── visualize ─────────────────────────────────────────────────────────────
+    p = sub.add_parser("visualize", help="Chart generated flows against the real ones")
+    p.add_argument("--run", help="Run directory (default: build/runs/<tag>)")
+    p.add_argument("--generated", help="Generated file (default: build/generated/<tag>.parquet)")
+    p.add_argument("--out", help="Output directory (default: build/figures/<tag>)")
+    p.add_argument("--tag", default="default", help="Run name")
+    p.add_argument("--top", type=int, default=8, help="Categories per bar chart")
+
     return parser
 
 
@@ -150,6 +158,14 @@ def _dispatch(args, config):
             lr_continuous=args.lr_continuous, lr_discrete=args.lr_discrete,
             grad_clip=args.grad_clip, arch_mode=args.arch_mode,
             seed=args.seed, save_every=args.save_every,
+        )
+    elif args.command == "visualize":
+        visualize.run(
+            config,
+            run_dir=args.run or RUNS_DIR / args.tag,
+            generated=args.generated or GENERATED_DIR / f"{args.tag}.parquet",
+            out_dir=args.out or FIGURES_DIR / args.tag,
+            top=args.top,
         )
     elif args.command == "generate":
         generate.run(

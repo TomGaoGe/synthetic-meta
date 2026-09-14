@@ -58,7 +58,25 @@ modes of upstream's `extract()`.
 
 **UWF weekly captures are ~100% one class.** Benign and attack traffic were
 recorded in separate exercises, so a single week is either all attack or all
-benign. To model a host that does both, overlay one week onto the other:
+benign — `label_binary` on the 2024-03-03 week is `True` for all 49,436 rows,
+and `False` for all 454,846 rows of 2024-10-27.
+
+### Interleaving schema
+
+To model a host that does both, one capture is shifted onto the other's
+timeline:
+
+```
+  primary (benign)   defines the timeline, untouched
+  overlay (attack)   ts += shift, then merged and re-sorted by ts
+
+  shift = round( median(primary.ts) - median(overlay.ts) / 86400 ) * 86400
+```
+
+The shift is snapped to a **whole number of days** (`--snap day`, the default).
+Feature 0 of the encoding is hour-of-day, and it is the only thing carrying
+diurnal structure; an arbitrary offset would move 03:00 traffic to 11:47 and
+destroy it. `--snap none` uses the raw median offset if you do not care.
 
 ```bash
 python -m stanlab preprocess --tag mixed118 --anchor-ip 143.88.1.18 \
@@ -66,12 +84,10 @@ python -m stanlab preprocess --tag mixed118 --anchor-ip 143.88.1.18 \
     --overlay "week=2024-03-03 - 2024-03-10"
 ```
 
-The first selection defines the timeline; the overlay is shifted onto it. The
-shift is snapped to whole days (`--snap day`, the default) because feature 0 is
-hour-of-day — an arbitrary offset would scramble the only diurnal structure the
-encoding carries. The full shift report is written to `selection.json`.
-
-For `143.88.1.18` that produces a quiet day, an attack day, then a quiet day:
+Both selections pass through the anchor filter **before** merging, so the result
+is one host's traffic across both exercises rather than two different
+populations stacked together. For `143.88.1.18` the shift is +243 days exactly
+and produces a quiet day, an attack day, then a quiet day:
 
 ```
                      attack  benign
@@ -81,11 +97,69 @@ For `143.88.1.18` that produces a quiet day, an attack day, then a quiet day:
 2024-11-02 00:00          0      19
 ```
 
+`align_onto` in [stanlab/overlay.py](stanlab/overlay.py) records the full result
+in `selection.json`: the shift applied, whether hour-of-day was preserved, and
+whether the overlay actually landed **inside** the primary window. If it did
+not, the two captures sit end to end rather than interleaving, and you get a
+warning — the merge still succeeds, so check the flag rather than assuming.
+
+The class balance is whatever the two slices give you. Here it is 2051 attack +
+123 benign = **94% attack**, which is a property of this host, not something the
+overlay balances. Pick a different anchor if you want a different mix.
+
 Picking an anchor is a real choice. `python -m stanlab datasets` shows what is on
 disk, but flow counts per host vary hugely, and the most frequent source is often
 a poor pick — on the 03-03 week it is `143.88.3.11`, which does nothing but
 credential-access against 2 destinations. `preprocess` logs the retained flow
 count and distinct-destination count, and warns below 500 flows.
+
+---
+
+## Visualizing real vs generated
+
+```bash
+make visualize TAG=mixed118          # or: python -m stanlab visualize --tag mixed118
+```
+
+Writes three PNGs to `build/figures/<tag>/`. The real side is rebuilt by
+replaying `selection.json` — same selection, anchor filter and overlay — so a
+run is always compared against the data it was actually trained on, with no
+second set of flags to keep in sync. If the replay produces a different row
+count than the run recorded, it errors rather than charting the wrong
+population.
+
+| File | Panels |
+|---|---|
+| `distributions.png` | ECDFs of bytes, packets, duration, inter-arrival gap |
+| `categoricals.png` | Top-N destination ports, destination IPs, protocol mix |
+| `timeline.png` | Cumulative flows vs elapsed time; hour-of-day profile |
+
+**Continuous columns are ECDFs on a log x-axis, not histograms.** Flow features
+span six orders of magnitude — sub-millisecond gaps next to multi-hour idle
+periods — and a histogram of that either bins the bulk into a single bar or
+strands the tail in empty space. On an ECDF the whole range is visible at once
+and the difference between two distributions reads as a vertical gap.
+
+**Timing uses elapsed hours from the first flow, never wall-clock.** Real and
+generated cover different absolute spans; plotting them against one date axis
+would imply an alignment that does not exist. Cumulative-flows-vs-elapsed-time
+puts both series in the same units on one scale, so a generated timeline that
+runs too long shows up as a shallower curve — no second y-axis.
+
+What the charts are good at showing:
+
+- **Bytes and packets** overlap closely — the volume model is sound.
+- **Duration and gap** show the real curve with a sharp step where half the mass
+  sits at one value, and the generated curve smoothing it out. That is the
+  binned-likelihood resolution limit described above, visible directly.
+- **Hour-of-day** exposes something the summary statistics hide: the real profile
+  is nearly flat at ~0.04, the generated one swings between 0.015 and 0.108.
+  The marginal looks fine while the shape is noisy.
+
+Colors are categorical slots 1 and 2 of a palette validated for lightness band,
+chroma floor, protan/deutan separation, normal-vision separation and contrast
+against both light and dark surfaces. Real is always blue and generated always
+orange, in every panel — identity never moves between charts.
 
 ---
 
@@ -97,6 +171,7 @@ count and distinct-destination count, and warns below 500 flows.
 | `preprocess` | Load a selection, fit the encoder, write the windowed training CSV |
 | `train` | Train one network per modelled column, checkpointing into the run dir |
 | `generate` | Sample flows from a run and write them in the source dataset's schema |
+| `visualize` | Chart generated flows against the real ones the run was trained on |
 
 Useful flags:
 
@@ -249,6 +324,48 @@ destabilize and sampling starts throwing `Normal(scale=inf)`.
 
 Not ported: the UGR'16 preprocessing, the evaluation suite, and the artificial
 data generator.
+
+---
+
+## How this format differs from upstream STAN
+
+STAN was built for **UGR'16, which is NetFlow** — upstream reads
+`['te','td','sa','da','sp','dp','pr','flg','fwd','stos','pkt','byt','lable']`.
+Zeek is a different shape, and three of the alterations below exist because of
+that; the rest are corrections.
+
+| | upstream (UGR'16 / NetFlow) | here (UWF Zeek) |
+|---|---|---|
+| bytes / packets | one counter each — NetFlow records are **unidirectional** | summed from Zeek's `orig_*`/`resp_*`, which are **bidirectional** |
+| inter-arrival gap | `gap / 1430` (linear) | `log1p(gap) / log1p(gap_max)` |
+| duration | `duration / 363` (linear) | `log1p(duration) / log1p(dur_max)` |
+| normalization constants | hardcoded UGR'16 statistics | fitted per dataset, persisted to `encoding.json` |
+| IP octets | reversed on encode, **not** un-reversed on decode | natural order `o1..o4`, symmetric |
+| port decode | `int(emb * 1670)`, then uniform within the bucket | empirical within-bucket distribution from `port_vocab` |
+| port scaling | `/65535` encode, `/1670` decode | `/1670` both ways |
+| CSV header | written headerless, read with header inference | headerless both ways |
+
+**The unidirectional/bidirectional mismatch is the one that still costs
+information.** Zeek gives four volume counters; STAN's vector has room for two,
+so `load()` sums them and `emit()` re-splits using a single global ratio. On this
+data the two directions differ ~16x at the median, so per-flow asymmetry — the
+thing that separates a scan from a download — is discarded at encode and
+fabricated at decode. Widening the vector to four volume columns is the obvious
+fix and is not implemented.
+
+Fields with no counterpart are simply not modelled. `flg`, `fwd`, `stos` are
+NetFlow concepts absent from Zeek; `conn_state`, `history`, `service`,
+`missed_bytes`, `local_orig`/`local_resp` and the `label_*` columns are Zeek/UWF
+concepts absent from NetFlow. Upstream models none of them and neither do we —
+`emit()` resamples them from the template's marginal distribution. **Their
+marginals are right and their correlation with the flow is absent**, so
+generated rows can carry `service=dns` on a TCP:4848 flow. Do not feed those
+columns to anything that keys on them.
+
+One more: the UWF parquet schema is itself a renaming of Zeek `conn.log`
+(`id.orig_h` -> `src_ip_zeek`, and three more), plus `community_id`, `datetime`
+and the labels. Live Zeek output will not load unmapped — that is a second
+adapter, not a config change.
 
 `make test` exercises the encoding and windowing layers — the round-trip check is
 what catches encode/decode drift.

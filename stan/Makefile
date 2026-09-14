@@ -43,8 +43,12 @@ train: ## Train the model (TAG=, EPOCHS=)
 generate: ## Sample synthetic flows (TAG=, ROWS=)
 	@$(STANLAB) generate --tag $(TAG) --rows $(ROWS)
 
+.PHONY: visualize
+visualize: ## Chart generated vs real traffic (TAG=)
+	@$(STANLAB) visualize --tag $(TAG)
+
 .PHONY: all
-all: preprocess train generate ## Run the full pipeline end to end
+all: preprocess train generate visualize ## Run the full pipeline end to end
 
 # ── Validation ────────────────────────────────────────────────────────────────
 .PHONY: test
