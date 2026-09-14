@@ -1,0 +1,291 @@
+"""Round-trip and shape checks for the encoding and windowing layers.
+
+Run with: python -m tests.test_roundtrip   (from stan/)
+
+These are the tests that would have caught the encode/decode drift in the
+upstream ``NetflowFormatTransformer``: reversed IP octets, mismatched port
+scaling, and protocol/direction one-hots decoded as class indices.
+"""
+
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from stanlab.encoding import DIM, NetflowEncoder, port_to_class  # noqa: E402
+from stanlab.windowing import build_window_rows, write_windowed_csv  # noqa: E402
+
+ANCHOR = "10.1.2.3"
+FAILURES = []
+
+
+def check(name, condition, detail=""):
+    if condition:
+        print(f"  PASS  {name}")
+    else:
+        print(f"  FAIL  {name}  {detail}")
+        FAILURES.append(name)
+
+
+def make_flows(n=1000, seed=0):
+    """Synthetic canonical flows with both directions and all three protocols."""
+    rng = np.random.default_rng(seed)
+    outbound = rng.random(n) < 0.6
+    remote = [f"{rng.integers(1,254)}.{rng.integers(0,256)}.{rng.integers(0,256)}.{rng.integers(1,254)}"
+              for _ in range(n)]
+    local_port = rng.integers(1024, 65535, n)
+    remote_port = rng.choice([80, 443, 53, 22, 8080, 44321], n)
+    return pd.DataFrame({
+        "ts": np.cumsum(rng.exponential(2.0, n)) + 1_700_000_000,
+        "src_ip": np.where(outbound, ANCHOR, remote),
+        "dst_ip": np.where(outbound, remote, ANCHOR),
+        "src_port": np.where(outbound, local_port, remote_port),
+        "dst_port": np.where(outbound, remote_port, local_port),
+        "proto": rng.choice(["tcp", "udp", "icmp"], n, p=[0.7, 0.25, 0.05]),
+        "duration": rng.exponential(1.5, n),
+        "bytes": rng.integers(1, 500_000, n),
+        "pkts": rng.integers(1, 2000, n),
+        "label": "none",
+    })
+
+
+def test_roundtrip():
+    print("\nencode -> decode round trip")
+    flows = make_flows()
+    encoder = NetflowEncoder.fit(flows, anchor_ip=ANCHOR)
+    feats, _ = encoder.encode(flows)
+    back = encoder.decode(feats, start_ts=flows["ts"].iloc[0], seed=0)
+
+    check("feature array shape", feats.shape == (len(flows), DIM), str(feats.shape))
+    check("all features within [0,1]", bool(((feats >= 0) & (feats <= 1)).all()),
+          f"min={feats.min():.3f} max={feats.max():.3f}")
+
+    # Protocol: icmp normalizes to 'other', everything else must survive exactly.
+    expected_proto = flows["proto"].replace({"icmp": "other"})
+    check("protocol preserved", bool((back["proto"].to_numpy() == expected_proto.to_numpy()).all()),
+          f"{back['proto'].value_counts().to_dict()} vs {expected_proto.value_counts().to_dict()}")
+    check("udp survives the round trip", "udp" in set(back["proto"]))
+
+    # Direction: which side the anchor sits on must not flip.
+    orig_out = (flows["src_ip"] == ANCHOR).to_numpy()
+    back_out = (back["src_ip"] == ANCHOR).to_numpy()
+    check("direction preserved", bool((orig_out == back_out).all()),
+          f"{int((orig_out != back_out).sum())} flipped")
+
+    # IP octets: the classic reversal bug.
+    orig_remote = np.where(orig_out, flows["dst_ip"], flows["src_ip"])
+    back_remote = np.where(back_out, back["dst_ip"], back["src_ip"])
+    check("remote IP preserved (not byte-reversed)", bool((orig_remote == back_remote).all()),
+          f"e.g. {orig_remote[0]} -> {back_remote[0]}")
+    octets = np.array([[int(o) for o in ip.split(".")] for ip in back_remote])
+    check("every octet <= 255", bool((octets <= 255).all()), f"max={octets.max()}")
+
+    # Ports land in the right bucket (exact below 1024, same 100-block above).
+    orig_local = np.where(orig_out, flows["src_port"], flows["dst_port"])
+    back_local = np.where(back_out, back["src_port"], back["dst_port"])
+    check("local port in the right bucket",
+          bool((port_to_class(orig_local) == port_to_class(back_local)).all()))
+    orig_remote_p = np.where(orig_out, flows["dst_port"], flows["src_port"])
+    back_remote_p = np.where(back_out, back["dst_port"], back["src_port"])
+    check("well-known remote ports exact",
+          bool((orig_remote_p[orig_remote_p < 1024] == back_remote_p[orig_remote_p < 1024]).all()))
+
+    # Continuous columns survive log/scale round tripping.
+    rel_bytes = np.abs(back["bytes"] - flows["bytes"]) / flows["bytes"]
+    check("bytes within 1%", bool((rel_bytes < 0.01).all()), f"max rel err {rel_bytes.max():.4f}")
+    rel_pkts = np.abs(back["pkts"] - flows["pkts"]) / flows["pkts"]
+    check("pkts within 1%", bool((rel_pkts < 0.01).all()), f"max rel err {rel_pkts.max():.4f}")
+    # Values above the fitted quantile cap are clipped by design, so only the
+    # unclipped mass is expected to round-trip exactly.
+    dur_err = np.abs(back["duration"] - flows["duration"])
+    unclipped = flows["duration"].to_numpy() <= encoder.dur_max
+    check("duration within 1ms (unclipped)", bool((dur_err[unclipped] < 1e-3).all()),
+          f"max abs err {dur_err[unclipped].max():.6f}")
+    check("duration clipping under 0.5%", unclipped.mean() > 0.995, f"{(~unclipped).sum()} clipped")
+
+    orig_gaps = flows["ts"].diff().fillna(0.0).to_numpy()
+    back_gaps = back["ts"].diff().fillna(0.0).to_numpy()
+    unclipped_gap = orig_gaps <= encoder.gap_max
+    check("inter-arrival gaps within 10ms (unclipped)",
+          bool((np.abs(orig_gaps - back_gaps)[unclipped_gap] < 1e-2).all()),
+          f"max abs err {np.abs(orig_gaps - back_gaps)[unclipped_gap].max():.6f}")
+
+
+def test_targets():
+    print("\ntarget encoding (integer class ids for the softmax heads)")
+    flows = make_flows(200, seed=1)
+    encoder = NetflowEncoder.fit(flows, anchor_ip=ANCHOR)
+    feats, _ = encoder.encode(flows)
+    targets = encoder.encode_targets(feats)
+
+    check("port classes are integers in range",
+          bool((targets[:, 5] % 1 == 0).all() and (targets[:, 5] < 1670).all() and (targets[:, 5] >= 0).all()))
+    check("octet classes are integers in range",
+          bool((targets[:, 7:11] % 1 == 0).all() and (targets[:, 7:11] < 256).all()))
+    check("continuous columns untouched", bool(np.allclose(targets[:, 0:5], feats[:, 0:5])))
+    check("one-hot groups untouched", bool(np.allclose(targets[:, 11:16], feats[:, 11:16])))
+    check("direction is still one-hot", bool((targets[:, 11:13].sum(axis=1) == 1).all()))
+    check("protocol is still one-hot", bool((targets[:, 13:16].sum(axis=1) == 1).all()))
+
+
+def test_windowing():
+    print("\nwindowing")
+    window = 5
+    feats = np.arange(10 * DIM, dtype=float).reshape(10, DIM)
+    targets = feats * 100
+    rows = build_window_rows(feats, targets, window)
+
+    check("row width is (window+2)*dim", rows.shape == (10, (window + 2) * DIM), str(rows.shape))
+    check("first row is zero-padded", bool((rows[0, : window * DIM] == 0).all()))
+    check("current flow sits in the last context block",
+          bool(np.allclose(rows[0, window * DIM : (window + 1) * DIM], feats[0])))
+    check("target is the trailing block",
+          bool(np.allclose(rows[7, (window + 1) * DIM :], targets[7])))
+    check("row 7 context is flows 2..7",
+          bool(np.allclose(rows[7, : (window + 1) * DIM], feats[2:8].reshape(-1))))
+
+    # Chunked writing must match a single pass, and must not lose a row.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "train.csv"
+        n = write_windowed_csv(feats, targets, path, window=window, chunk_rows=3)
+        check("wrote one row per flow", n == len(feats), f"{n} vs {len(feats)}")
+        loaded = pd.read_csv(path, header=None)
+        check("file has no header consumed", len(loaded) == len(feats), f"{len(loaded)} rows")
+        check("chunked == single pass", bool(np.allclose(loaded.to_numpy(), rows, rtol=1e-5)))
+
+
+def test_gap_resolution():
+    """The gap is log-scaled, so a fixed bin covers a constant ratio.
+
+    Under the linear scaling this replaced, the bin_loss window of 0.0025
+    normalized units spanned 0.0025 * gap_max seconds, which on real data put
+    94% of gaps into a single indistinguishable bin.
+    """
+    print("\ngap log-scaling")
+    BIN = 1.0 / 200 / 2.0
+    rng = np.random.default_rng(7)
+    # Gaps spanning six orders of magnitude, as real traffic does.
+    gaps = np.concatenate([rng.exponential(0.05, 900), rng.exponential(3000.0, 100)])
+    flows = make_flows(1000, seed=3)
+    flows["ts"] = np.cumsum(gaps) + 1_700_000_000
+
+    encoder = NetflowEncoder.fit(flows, anchor_ip=ANCHOR)
+    feats, _ = encoder.encode(flows)
+    back = encoder.decode(feats, start_ts=flows["ts"].iloc[0], seed=0)
+
+    orig = np.diff(flows["ts"].to_numpy())
+    got = np.diff(back["ts"].to_numpy())
+    unclipped = orig <= encoder.gap_max
+    rel = np.abs(got - orig)[unclipped] / np.maximum(orig[unclipped], 1e-9)
+    check("short gaps survive (median rel err < 1%)", float(np.median(rel)) < 0.01,
+          f"median rel err {np.median(rel):.2e}")
+
+    # One bin must cover a ratio, not a fixed number of seconds.
+    ratio = float(np.exp(BIN * encoder.log_gap_max))
+    check("one bin is a constant ratio, not constant seconds", ratio < 1.2, f"{ratio:.4f}x")
+    linear_bin_seconds = BIN * encoder.gap_max
+    log_first_bin = float(np.expm1(BIN * encoder.log_gap_max))
+    check("first bin much narrower than under linear scaling",
+          log_first_bin < linear_bin_seconds / 10,
+          f"log {log_first_bin:.4f}s vs linear {linear_bin_seconds:.1f}s")
+
+    check("gap_to_seconds matches decode", abs(encoder.gap_to_seconds(feats[5, 1]) - got[4]) < 1e-6)
+
+
+def test_heavy_tailed_columns_are_log_scaled():
+    """Every heavy-tailed continuous column must use a log scale.
+
+    The binned likelihood in nets.py resolves +/-0.0025 normalized units. Under a
+    linear scale that is a fixed number of seconds, so any column whose typical
+    value is smaller than one bin collapses into a single target. This caught
+    `duration` after the same bug had been fixed on `gap`.
+    """
+    print("\nheavy-tailed columns use log scaling")
+    BIN = 1.0 / 200 / 2.0
+    rng = np.random.default_rng(11)
+    flows = make_flows(1500, seed=5)
+    # Sub-second typical values with a long tail, as real flow data has.
+    flows["duration"] = np.concatenate([rng.exponential(0.03, 1400), rng.exponential(8.0, 100)])
+    flows["ts"] = np.cumsum(np.concatenate([
+        rng.exponential(0.05, 1400), rng.exponential(2000.0, 100)])) + 1_700_000_000
+    flows = flows.sort_values("ts").reset_index(drop=True)
+
+    encoder = NetflowEncoder.fit(flows, anchor_ip=ANCHOR)
+    feats, _ = encoder.encode(flows)
+    back = encoder.decode(feats, start_ts=flows["ts"].iloc[0], seed=0)
+
+    for name, col, raw, cap, logcap in [
+        ("duration", 4, flows["duration"].to_numpy(), encoder.dur_max, encoder.log_dur_max),
+    ]:
+        linear_bin = BIN * cap
+        log_bin = float(np.expm1(BIN * logcap))
+        check(f"{name}: first bin narrower than linear would give",
+              log_bin < linear_bin / 3, f"log {log_bin:.5f}s vs linear {linear_bin:.5f}s")
+        share = float((raw < log_bin).mean())
+        check(f"{name}: under half the mass in the first bin", share < 0.5, f"{share:.1%}")
+        unclipped = raw <= cap
+        rel = np.abs(back[name].to_numpy() - raw)[unclipped] / np.maximum(raw[unclipped], 1e-9)
+        check(f"{name}: median relative error < 1%", float(np.median(rel)) < 0.01,
+              f"{np.median(rel):.2e}")
+
+
+def test_port_vocab():
+    """Decode draws from the observed within-bucket port distribution."""
+    print("\nport vocabulary")
+    flows = make_flows(2000, seed=4)
+    # 4848 is a service port above 1024: bucketing alone would smear it over
+    # 100 ports. 90% of destinations use it.
+    rng = np.random.default_rng(0)
+    dominant = rng.random(len(flows)) < 0.9
+    outbound = flows["src_ip"] == ANCHOR
+    flows.loc[dominant & outbound, "dst_port"] = 4848
+    flows.loc[dominant & ~outbound, "src_port"] = 4848
+
+    encoder = NetflowEncoder.fit(flows, anchor_ip=ANCHOR)
+    check("vocab records the bucket", int(port_to_class(4848)) in encoder.port_vocab,
+          f"classes: {sorted(encoder.port_vocab)[:5]}")
+
+    feats, _ = encoder.encode(flows)
+    back = encoder.decode(feats, seed=0)
+    back_out = (back["src_ip"] == ANCHOR).to_numpy()
+    remote_port = np.where(back_out, back["dst_port"], back["src_port"])
+
+    got = (remote_port == 4848).mean()
+    want = (np.where(outbound, flows["dst_port"], flows["src_port"]) == 4848).mean()
+    check("dominant service port keeps its share", abs(got - want) < 0.05,
+          f"real {want:.3f} vs decoded {got:.3f}")
+    check("no ports invented outside the real set",
+          set(remote_port).issubset(set(flows["src_port"]) | set(flows["dst_port"])))
+
+
+def test_persistence():
+    print("\nencoding.json persistence")
+    flows = make_flows(100, seed=2)
+    encoder = NetflowEncoder.fit(flows, anchor_ip=ANCHOR)
+    feats, _ = encoder.encode(flows)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "encoding.json"
+        encoder.to_json(path)
+        reloaded = NetflowEncoder.from_json(path)
+    check("anchor IP survives", reloaded.anchor_ip == ANCHOR)
+    check("decode is identical after reload",
+          reloaded.decode(feats, seed=0).equals(encoder.decode(feats, seed=0)))
+
+
+if __name__ == "__main__":
+    test_roundtrip()
+    test_targets()
+    test_windowing()
+    test_gap_resolution()
+    test_heavy_tailed_columns_are_log_scaled()
+    test_port_vocab()
+    test_persistence()
+    print()
+    if FAILURES:
+        print(f"{len(FAILURES)} FAILED: {', '.join(FAILURES)}")
+        sys.exit(1)
+    print("All checks passed.")

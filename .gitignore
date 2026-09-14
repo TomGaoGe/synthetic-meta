@@ -29,3 +29,5 @@ __pycache__/
 .claude/
 
 gan/data/*
+stan/data/*
+stan/build/*

@@ -1,0 +1,100 @@
+"""Step 1 — raw dataset files to a STAN training CSV.
+
+    raw files --[adapter.load]--> canonical --[encoder.encode]--> features
+              --[windowing]--> train.csv (+ encoding.json, selection.json)
+
+``encoding.json`` records the normalization constants fitted here. Training and
+generation both read it back, so a checkpoint can never be decoded with
+mismatched statistics.
+"""
+
+import json
+import logging
+
+from stanlab.datasets import get_adapter
+from stanlab.encoding import DIM, NetflowEncoder
+from stanlab.overlay import align_onto, filter_anchor
+from stanlab.paths import ENCODING_JSON, SELECTION_JSON, TRAIN_CSV, resolve
+from stanlab.windowing import write_windowed_csv
+
+logger = logging.getLogger(__name__)
+
+
+def run(config, dataset, out_dir, selection=None, anchor_ip=None, max_rows=None,
+        window=None, data_root=None, keep_duplicates=False, overlay=None,
+        anchor_mode="source", snap="day"):
+    selection = dict(selection or {})
+    overlay = dict(overlay) if overlay else None
+    window = config.get("window", window)
+    adapter = get_adapter(dataset)
+
+    ds_config = config.dataset_config(dataset)
+    data_root = resolve(data_root or ds_config.get("data_root", "data"))
+    out_dir = resolve(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    logger.info("Loading dataset %r from %s (selection: %s)", dataset, data_root, selection or "all")
+    canonical = adapter.load(data_root, keep_duplicates=keep_duplicates, **selection)
+    logger.info("Loaded %d canonical flows", len(canonical))
+    if canonical.empty:
+        raise SystemExit("Selection produced 0 flows — nothing to train on.")
+
+    # STAN models one host, so the anchor filter comes first — including for the
+    # overlay, so both captures are the same host's traffic before merging.
+    if anchor_ip:
+        canonical = filter_anchor(canonical, anchor_ip, mode=anchor_mode)
+
+    overlay_report = None
+    if overlay:
+        merged_selection = {**selection, **overlay}
+        logger.info("Loading overlay (selection: %s)", merged_selection)
+        second = adapter.load(data_root, keep_duplicates=keep_duplicates, **merged_selection)
+        if anchor_ip:
+            second = filter_anchor(second, anchor_ip, mode=anchor_mode)
+        canonical, overlay_report = align_onto(canonical, second, snap=snap)
+        logger.info("Combined %d flows; label mix: %s",
+                    len(canonical), canonical["label"].value_counts().head(5).to_dict())
+
+    if max_rows and max_rows > 0 and len(canonical) > max_rows:
+        logger.info("Truncating to the first %d flows (--max-rows)", max_rows)
+        canonical = canonical.iloc[:max_rows].reset_index(drop=True)
+
+    encoder = NetflowEncoder.fit(canonical, anchor_ip=anchor_ip)
+    feats, clipped = encoder.encode(canonical)
+    targets = encoder.encode_targets(feats)
+
+    train_csv = out_dir / TRAIN_CSV
+    n_rows = write_windowed_csv(feats, targets, train_csv, window=window)
+    if n_rows != len(canonical):
+        raise RuntimeError(f"Wrote {n_rows} rows for {len(canonical)} flows — windowing lost data.")
+
+    encoder.to_json(out_dir / ENCODING_JSON)
+    meta = {
+        "dataset": dataset,
+        "selection": selection,
+        "data_root": str(data_root),
+        "window": window,
+        "dim": DIM,
+        "row_width": (window + 2) * DIM,
+        "n_flows": int(len(canonical)),
+        "clipped": clipped,
+        "anchor_mode": anchor_mode if anchor_ip else None,
+        "overlay": overlay,
+        "overlay_report": overlay_report,
+        "ts_min": float(canonical["ts"].min()),
+        "ts_max": float(canonical["ts"].max()),
+        "label_counts": canonical["label"].value_counts().to_dict(),
+    }
+    with open(out_dir / SELECTION_JSON, "w") as f:
+        json.dump(meta, f, indent=2, default=str)
+
+    logger.info("Prepared %d rows -> %s", n_rows, train_csv)
+    return meta
+
+
+def load_template(config, meta, data_root=None, limit=50_000):
+    """Re-read a sample of the source data, for ``adapter.emit`` at generate time."""
+    adapter = get_adapter(meta["dataset"])
+    ds_config = config.dataset_config(meta["dataset"])
+    root = resolve(data_root or meta.get("data_root") or ds_config.get("data_root", "data"))
+    return adapter.template(root, limit=limit, **meta["selection"])

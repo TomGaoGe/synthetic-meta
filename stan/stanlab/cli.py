@@ -1,0 +1,167 @@
+"""Command-line entry point: ``python -m stanlab <command>``."""
+
+import argparse
+import logging
+import sys
+
+from stanlab import datasets, generate, preprocess, train
+from stanlab.config import Config
+from stanlab.paths import GENERATED_DIR, PREPARED_DIR, RUNS_DIR, resolve
+
+
+def _parse_selection(pairs):
+    """``--select release=UWF-ZeekData24 week='2024-03-03 - 2024-03-10'`` -> dict."""
+    selection = {}
+    for pair in pairs or []:
+        if "=" not in pair:
+            raise SystemExit(f"--select expects key=value, got {pair!r}")
+        key, value = pair.split("=", 1)
+        selection[key.strip()] = value.strip()
+    return selection
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="stanlab",
+        description="Train a STAN synthesizer on network flow data and generate synthetic traffic.",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="Debug logging")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # ── datasets ──────────────────────────────────────────────────────────────
+    p = sub.add_parser("datasets", help="List registered datasets and what is on disk")
+    p.add_argument("--dataset", help="Only show this dataset")
+    p.add_argument("--data-root", help="Override the dataset's data root")
+
+    # ── preprocess ────────────────────────────────────────────────────────────
+    p = sub.add_parser("preprocess", help="Raw dataset files -> STAN training CSV")
+    p.add_argument("--dataset", help="Dataset name (default: config defaults.dataset)")
+    p.add_argument("--select", nargs="*", metavar="KEY=VALUE",
+                   help="Dataset selectors, e.g. release=UWF-ZeekData24 format=parquet")
+    p.add_argument("--out", help="Output directory (default: build/prepared/<tag>)")
+    p.add_argument("--tag", default="default", help="Name for this prepared dataset")
+    p.add_argument("--anchor-ip", help="Model this host only (default: most frequent source IP, unfiltered)")
+    p.add_argument("--anchor-mode", choices=["source", "either"], default="source",
+                   help="'source': flows the anchor originated. 'either': all flows it takes part in.")
+    p.add_argument("--overlay", nargs="*", metavar="KEY=VALUE",
+                   help="A second selection to shift onto the first's timeline, "
+                        "e.g. --overlay 'week=2024-03-03 - 2024-03-10'")
+    p.add_argument("--snap", choices=["day", "none"], default="day",
+                   help="Snap the overlay shift to whole days (preserves hour-of-day). Default: day")
+    p.add_argument("--max-rows", type=int, help="Cap the number of flows used")
+    p.add_argument("--window", type=int, help="Context window size (default: config)")
+    p.add_argument("--data-root", help="Override the dataset's data root")
+    p.add_argument("--keep-duplicates", action="store_true",
+                   help="Keep rows labelled 'Duplicate' (dropped by default)")
+
+    # ── train ─────────────────────────────────────────────────────────────────
+    p = sub.add_parser("train", help="Train the per-column models")
+    p.add_argument("--prepared", help="Prepared directory (default: build/prepared/<tag>)")
+    p.add_argument("--out", help="Run directory (default: build/runs/<tag>)")
+    p.add_argument("--tag", default="default", help="Run name")
+    p.add_argument("--epochs", type=int, help="Training epochs (default: config)")
+    p.add_argument("--batch-size", type=int)
+    p.add_argument("--window", type=int)
+    p.add_argument("--lr-continuous", type=float, help="Learning rate for GMM heads")
+    p.add_argument("--lr-discrete", type=float, help="Learning rate for softmax heads")
+    p.add_argument("--grad-clip", type=float, help="Max gradient norm; 0 disables")
+    p.add_argument("--arch-mode", choices=["A", "B"])
+    p.add_argument("--save-every", type=int, default=10, help="Keep a numbered checkpoint every N epochs")
+    p.add_argument("--seed", type=int)
+
+    # ── generate ──────────────────────────────────────────────────────────────
+    p = sub.add_parser("generate", help="Sample synthetic flows from a trained run")
+    p.add_argument("--run", help="Run directory (default: build/runs/<tag>)")
+    p.add_argument("--out", help="Output .parquet or .csv (default: build/generated/<tag>.parquet)")
+    p.add_argument("--tag", default="default", help="Run name")
+    p.add_argument("--rows", type=int, help="Number of flows to generate")
+    p.add_argument("--duration", type=float, metavar="SECONDS",
+                   help="Generate until this much traffic time has elapsed (instead of --rows)")
+    p.add_argument("--checkpoint", default="latest", help="Checkpoint name, e.g. ep19")
+    p.add_argument("--start-ts", type=float, help="Epoch seconds for the first flow")
+    p.add_argument("--window", type=int)
+    p.add_argument("--arch-mode", choices=["A", "B"])
+    p.add_argument("--raw", action="store_true",
+                   help="Write the canonical schema instead of the dataset's native one")
+    p.add_argument("--seed", type=int)
+
+    return parser
+
+
+def cmd_datasets(args, config):
+    names = [args.dataset] if args.dataset else datasets.list_datasets()
+    for name in names:
+        adapter = datasets.get_adapter(name)
+        ds_config = config.dataset_config(name)
+        root = resolve(args.data_root or ds_config.get("data_root", "data"))
+        print(f"\n{name}  (data_root: {root})")
+        print(f"  selectors: {', '.join(adapter.selectors)}")
+        found = adapter.discover(root)
+        if not found:
+            print("  nothing on disk — run 'bash get_data.sh'")
+            continue
+        for entry in found:
+            bits = " ".join(f"{k}={v!r}" for k, v in entry.items() if k != "files")
+            print(f"  {bits}  ({entry['files']} files)")
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="[%(levelname)s] %(message)s",
+    )
+    config = Config.load()
+    try:
+        return _dispatch(args, config)
+    except (FileNotFoundError, ValueError) as exc:
+        # Expected operator errors — a missing selection, a malformed file.
+        # Re-raise anything else so real bugs keep their traceback.
+        if args.verbose:
+            raise
+        raise SystemExit(f"{type(exc).__name__}: {exc}") from None
+
+
+def _dispatch(args, config):
+    if args.command == "datasets":
+        return cmd_datasets(args, config)
+
+    if args.command == "preprocess":
+        preprocess.run(
+            config,
+            dataset=config.get("dataset", args.dataset),
+            out_dir=args.out or PREPARED_DIR / args.tag,
+            selection=_parse_selection(args.select),
+            anchor_ip=args.anchor_ip,
+            max_rows=args.max_rows,
+            window=args.window,
+            data_root=args.data_root,
+            keep_duplicates=args.keep_duplicates,
+            overlay=_parse_selection(args.overlay) if args.overlay else None,
+            anchor_mode=args.anchor_mode,
+            snap=args.snap,
+        )
+    elif args.command == "train":
+        train.run(
+            config,
+            prepared_dir=args.prepared or PREPARED_DIR / args.tag,
+            out_dir=args.out or RUNS_DIR / args.tag,
+            epochs=args.epochs, batch_size=args.batch_size, window=args.window,
+            lr_continuous=args.lr_continuous, lr_discrete=args.lr_discrete,
+            grad_clip=args.grad_clip, arch_mode=args.arch_mode,
+            seed=args.seed, save_every=args.save_every,
+        )
+    elif args.command == "generate":
+        generate.run(
+            config,
+            run_dir=args.run or RUNS_DIR / args.tag,
+            out_path=args.out or GENERATED_DIR / f"{args.tag}.parquet",
+            rows=args.rows, duration=args.duration, checkpoint=args.checkpoint,
+            window=args.window, arch_mode=args.arch_mode, seed=args.seed,
+            start_ts=args.start_ts, raw=args.raw,
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

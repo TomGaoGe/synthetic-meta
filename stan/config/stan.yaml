@@ -1,0 +1,35 @@
+# ── STAN pipeline configuration ───────────────────────────────────────────────
+# Single source of truth for the preprocess / train / generate pipeline.
+# CLI flags override anything set here.
+
+defaults:
+  dataset: uwf_zeek
+  window: 5              # dim_window: 5 history rows + 1 current row = 6-row context
+  epochs: 50
+  batch_size: 512
+  lr_continuous: 0.001   # GMM heads (columns 0-4)
+  lr_discrete: 0.01      # softmax heads (columns 5-10, 11, 13)
+  grad_clip: 1.0         # max grad norm; 0 disables clipping
+  arch_mode: B           # 'B' = CNN encoder + masked current row; 'A' = no encoder
+  seed: 42
+
+# ── Model layout ──────────────────────────────────────────────────────────────
+# Derived from the 16-feature encoding in stanlab/encoding.py.
+# Changing anything here requires a matching change to FEATURE_LAYOUT there.
+model:
+  dim_in: 16
+  discrete_columns: [[11, 12], [13, 14, 15]]   # one-hot groups: direction, protocol
+  categorical_columns:                          # column -> number of classes
+    5: 1670     # local port  (bucketed)
+    6: 1670     # remote port (bucketed)
+    7: 256      # remote IP octet 1  (natural order: 143.88.5.14 -> 143, 88, 5, 14)
+    8: 256      # remote IP octet 2
+    9: 256      # remote IP octet 3
+    10: 256     # remote IP octet 4
+  execute_order: [0, 1, 13, 11, 5, 6, 7, 8, 9, 10, 3, 2, 4]
+
+# ── Datasets ──────────────────────────────────────────────────────────────────
+datasets:
+  uwf_zeek:
+    data_root: data
+    prefer_format: parquet
