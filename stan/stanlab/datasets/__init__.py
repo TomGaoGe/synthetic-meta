@@ -6,9 +6,11 @@ Nothing outside this package needs to change — ``--dataset <name>`` picks it u
 
 from stanlab.datasets.base import DatasetAdapter
 from stanlab.datasets.uwf_zeek import UwfZeekAdapter
+from stanlab.datasets.zeek_conn import ZeekConnAdapter
 
 REGISTRY = {
     UwfZeekAdapter.name: UwfZeekAdapter,
+    ZeekConnAdapter.name: ZeekConnAdapter,
 }
 
 
