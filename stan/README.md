@@ -48,7 +48,7 @@ Both `data/` and `build/` are gitignored.
 
 Two things about this data shape the workflow.
 
-**STAN models one host.** Its 16-feature vector carries a single IP — the *remote*
+**STAN models one host.** Its feature vector carries a single IP — the *remote*
 end — plus a direction flag. The other endpoint is always the anchor host,
 implicitly. Feed it multi-host traffic and the destination IP is silently
 discarded for every flow the anchor isn't part of. So pass `--anchor-ip` and
@@ -121,7 +121,7 @@ count and distinct-destination count, and warns below 500 flows.
 make visualize TAG=mixed118          # or: python -m stanlab visualize --tag mixed118
 ```
 
-Writes three PNGs to `build/figures/<tag>/`. The real side is rebuilt by
+Writes four PNGs to `build/figures/<tag>/`. The real side is rebuilt by
 replaying `selection.json` — same selection, anchor filter and overlay — so a
 run is always compared against the data it was actually trained on, with no
 second set of flags to keep in sync. If the replay produces a different row
@@ -131,8 +131,9 @@ population.
 | File | Panels |
 |---|---|
 | `distributions.png` | ECDFs of bytes, packets, duration, inter-arrival gap |
-| `categoricals.png` | Top-N destination ports, destination IPs, protocol mix |
+| `categoricals.png` | Top-N destination ports, destination IPs, protocol mix, benign vs malicious |
 | `timeline.png` | Cumulative flows vs elapsed time; hour-of-day profile |
+| `timeline_by_class.png` | The same two clocks, split into malicious and benign |
 
 **Continuous columns are ECDFs on a log x-axis, not histograms.** Flow features
 span six orders of magnitude — sub-millisecond gaps next to multi-hour idle
@@ -140,11 +141,41 @@ periods — and a histogram of that either bins the bulk into a single bar or
 strands the tail in empty space. On an ECDF the whole range is visible at once
 and the difference between two distributions reads as a vertical gap.
 
+**The benign/malicious panel is a real comparison**, because the label is a
+modelled column — see [The class label is a modelled column](#the-class-label-is-a-modelled-column).
+Bars are shares, so the two series stay comparable at different row counts, with
+the raw count written at the bar end. A gap here is a genuine failure to
+reproduce the class balance, not a labelling artifact.
+
+It was not always. Before the label was modelled, `emit` resampled
+`label_tactic` from the template, and since the template came from the primary
+(benign) week, generated traffic came out 100% benign no matter what the model
+had produced — attack flows on port 4848 carrying `label_binary: False`. The
+panel is what made that visible.
+
 **Timing uses elapsed hours from the first flow, never wall-clock.** Real and
 generated cover different absolute spans; plotting them against one date axis
 would imply an alignment that does not exist. Cumulative-flows-vs-elapsed-time
 puts both series in the same units on one scale, so a generated timeline that
 runs too long shows up as a shallower curve — no second y-axis.
+
+**`timeline_by_class.png` exists because the two clocks disagree.** Rows are
+the class, columns are the clock, and reading only one column gives the
+opposite impression of which class is bursty:
+
+| | elapsed time | folded onto 24h |
+|---|---|---|
+| malicious | one burst inside the capture — all 2,051 flows on 2024-11-01 | **flat**: 84–89 flows in every hour, CV 0.01 |
+| benign | spread across all three days (33 / 50 / 40) | **spiky**: only 15/24 hours, CV 1.50, period 4h |
+
+The attack is a credential brute-force that ran continuously for 23.8 hours, so
+mod-24 it covers every hour evenly. The benign traffic is a simulated-user
+script firing every four hours — 109 of its 123 flows sit at hours 1/5/9/13/17/21
+on ports 80/443/445, and the remaining 14 are NTP and DHCP keepalives. Colour
+still means real vs generated and nothing else; class is carried by position, so
+no second hue competes with the one comparison every panel is making. The dashed
+guide marks 1/24, because on these panels a flat line is the target rather than
+a baseline.
 
 What the charts are good at showing:
 
@@ -152,9 +183,16 @@ What the charts are good at showing:
 - **Duration and gap** show the real curve with a sharp step where half the mass
   sits at one value, and the generated curve smoothing it out. That is the
   binned-likelihood resolution limit described above, visible directly.
-- **Hour-of-day** exposes something the summary statistics hide: the real profile
-  is nearly flat at ~0.04, the generated one swings between 0.015 and 0.108.
-  The marginal looks fine while the shape is noisy.
+- **Hour-of-day** exposes something the summary statistics hide. Split by class
+  it is sharper still: the real attack sits exactly on 1/24 (CV 0.01) while the
+  generated attack swings between 0.005 and 0.10 (CV 0.88). The class balance
+  and the port mix are right; the *pacing* is not. The cause is the gap tail —
+  generated attack gaps reach 37,736s where the real attack never exceeds
+  2,421s, and one such gap empties an entire hour bucket.
+- **The benign 4-hour period is not learned.** The generated benign profile is
+  spiky, but spiky at the wrong hours. 123 training examples of a six-times-a-day
+  cron is not enough to recover the phase, which is a data-volume limit rather
+  than a modelling bug.
 
 Colors are categorical slots 1 and 2 of a palette validated for lightness band,
 chroma floor, protan/deutan separation, normal-vision separation and contrast
@@ -223,9 +261,11 @@ schema, using a template file to fill columns the model does not produce
 
 ## Data format
 
-The model consumes a headerless CSV where each line is `(window + 2) × 16` floats
-reshaped to a `(window + 2) × 16` matrix — with the default `window: 5`, that is
-112 values as 7 × 16:
+The model consumes a headerless CSV where each line is `(window + 2) × D` floats
+reshaped to a `(window + 2) × D` matrix. `D` is **not a constant**: it is 16 fixed
+core features plus one column per class label the encoder fitted. With the
+default `window: 5` and the six tactics in the `mixed118` run, that is 22 columns
+and 154 values as 7 × 22:
 
 ```
 row 0  ─┐
@@ -237,7 +277,7 @@ row 5  ─┘
 row 6      flow[t] again, with integer class ids — the training target
 ```
 
-The 16 features per flow:
+The features per flow:
 
 | idx | feature | context rows | target row |
 |---|---|---|---|
@@ -251,6 +291,7 @@ The 16 features per flow:
 | 7–10 | **remote** IP octets | `octet / 256` | octet `0–255` |
 | 11–12 | direction one-hot | `[1,0]` outbound / `[0,1]` inbound | same |
 | 13–15 | protocol one-hot | `[tcp, udp, other]` | same |
+| 16… | class label one-hot | fitted, index 0 is always `none` | same |
 
 "Local" is the anchor host; "remote" is the other end. Which of src/dst is which
 is recorded by the direction one-hot, so the encoding round-trips exactly.
@@ -263,6 +304,54 @@ dominant service port above 1024 would otherwise come back diluted a
 hundredfold: on one of these captures port 4848 is 82% of all traffic, and
 uniform resampling turned that into 1.1% spread over 4824-4923 even though the
 model had predicted the bucket essentially perfectly (0.838 vs 0.817).
+
+### The class label is a modelled column
+
+The label is generated, not stamped on afterwards. `encoding.json` records the
+label vocabulary fitted from the training slice — for `mixed118`:
+
+```
+["none", "Credential Access", "Defense Evasion",
+ "Exfiltration", "Initial Access", "Reconnaissance"]
+```
+
+`none` is pinned to index 0, so "not an attack" means the same column in every
+run; the rest are sorted so the block's column order is stable across re-runs of
+the same selection, which matters because checkpoints are indexed by column
+number. A label outside the vocabulary encodes as `none` **with a warning** —
+that case means the encoder was fitted on a slice that does not cover the data.
+
+Three consequences worth knowing:
+
+**Width is fitted, so `config/stan.yaml` only describes the core.** `model.dim_in`
+there is 16 and must stay 16; `Config.model_kwargs(encoder)` appends the label
+block and returns the real width. Everything that needs the total asks the
+encoder (`encoder.dim`), which is why `train` loads `encoding.json` before it
+builds the loader.
+
+**It is a one-hot block, not a scaled class id.** Ports and IP octets are single
+columns holding `class / n_classes` because they are genuinely ordered and far
+too wide to one-hot. Tactics are neither. A lone `class / 6` column would tell
+the context CNN that Exfiltration sits numerically between Defense Evasion and
+Initial Access, which is meaningless.
+
+**It is generated early.** `_label_position` inserts it into `execute_order`
+directly after hour-of-day, giving `[0, 16, 1, 13, 11, 5, 6, 7, 8, 9, 10, 3, 2,
+4]`. The mask is progressive — a column may only condition on columns generated
+before it — so putting the label second means port, protocol, volume and
+duration are all drawn *given* whether the flow is attack traffic. That
+conditioning is the entire point. It goes after hour-of-day rather than first
+because `time_series_sample` does not sample the hour, it writes it from elapsed
+time when its turn comes up; a label ahead of it would be generated against a
+context whose hour is still zero on every flow.
+
+On the emit side `label_tactic` is taken straight from the generated flow, and
+`label_binary` derived from it. `label_technique` and `label_cve` are still
+resampled, but **conditioned on the generated tactic** rather than drawn beside
+it — sampling independently pairs a Reconnaissance technique with a Credential
+Access tactic. For that to work the template has to contain the attack traffic,
+so `load_template` samples both captures of an overlaid run, not just the
+primary.
 
 ### Why the gap is log-scaled
 
@@ -302,6 +391,66 @@ destabilize and sampling starts throwing `Normal(scale=inf)`.
 
 ---
 
+## Known defects
+
+**Generated pacing runs ~1.7x slow.** Real traffic averages 41.7 s/flow for the
+anchor's attack traffic; generated is 70.2. The hour-of-day profile shows it
+directly: the real attack is flat at 1/24 (CV 0.02), the generated one swings
+(CV 0.60).
+
+The cause is understood. Every continuous feature is normalized into [0, 1] and
+several pile against the lower bound — the normalized median inter-arrival gap
+is **0.005** — but the GMM heads are unbounded, so **26.8%** of the fitted mass
+for the gap column lands outside [0, 1]. `STANSynthesizer._draw` rejects
+out-of-range draws and retries, which is truncation, and truncating a component
+straddling zero pushes its mass right. Small gaps inflate; the timeline
+stretches.
+
+Four fixes were tried and measured. **Every one was worse than doing nothing:**
+
+| variant | gap p90 | s/flow | hour CV |
+|---|---|---|---|
+| real | 0.43 | **41.7** | **0.02** |
+| current code | 1.67 | 70.2 | 0.60 |
+| 4x training epochs (800) | — | 127.6 | 0.67 |
+| + out-of-support penalty | — | 88.6 | 0.78 |
+| truncated likelihood | 25.30 | 377.1 | 0.48 |
+| truncated + penalty | 530.38 | 213.5 | 0.48 |
+
+Worth knowing *why*, so none of them gets retried:
+
+- **More epochs made it worse** while the likelihood improved. `bin_loss` is
+  evaluated only at observed targets, so mass drifting out of range is free;
+  sharper components spill more.
+- **Truncating the likelihood** is the principled correction, and it did fix the
+  median inflation (0.121 -> 0.083 against a real 0.053). But dividing by the
+  mass a component keeps inside [0, 1] *rewards* components that leave the range
+  and keep a sliver inside, because the divisor tends to zero.
+- **The out-of-support penalty** was meant to stop that flight. Alone it drags
+  components off a boundary the data genuinely occupies; combined with
+  truncation it is worse than either.
+
+The conclusion is that a Gaussian mixture is the wrong family for [0, 1] data
+massed at a boundary. A **Beta or logit-normal mixture** is the natural one, and
+that is a modelling change rather than a loss tweak. Not implemented.
+`out_of_support_mass()` survives as the diagnostic that located this, and
+`support_penalty` as an option defaulting to 0.
+
+**The `arch_mode: B` CNN encoder is dead code.** `forward` computes `out_window`
+and the next line re-flattens `out` instead, so the encoder runs on every pass
+and is discarded. "B" therefore means "masked context, flattened". Wiring it in
+would *enlarge* the model rather than shrink it — the stack has two max-pools
+and 128 output channels, so its output is 4.8x the flattened context at
+`window=5` and 6.8x at `window=50`. Making a long window affordable needs
+adaptive pooling added, which upstream never had.
+
+**`dim_window: 5` spans very little history.** At a median malicious gap of
+0.028 s, only **15%** of 5-flow training contexts contain a pause >60s, and
+pauses are what structure the timeline. `W=50` would reach 71%. Untested; it
+addresses what the model can *see*, not the boundary problem above.
+
+---
+
 ## Provenance
 
 `stanlab/model/` is vendored from [ShengzheXu/stan][repo]
@@ -317,6 +466,17 @@ destabilize and sampling starts throwing `Normal(scale=inf)`.
 - The training CSV is read with `header=None`. Upstream wrote headerless but read
   with header inference, silently consuming the first flow of every dataset.
 - `get_batch_loss()` averages the epoch instead of only its first batch.
+- `SingleTaskNet.__init__` derives the decoder's input width instead of
+  hardcoding `curr_in = 96`. That constant is not the CNN encoder's output size
+  — `forward` computes `out_window` and then discards it, so the decoder is fed
+  the flattened masked context, whose width is `dim_in * (dim_window + 1)`. 96
+  is just `16 * 6`. Any feature width other than 16 raised a shape error inside
+  `nn.Linear`, which is exactly what adding the label block hit.
+- **Still unfixed, deliberately:** in `arch_mode: B` the CNN encoder is built,
+  run on every forward pass, and its output thrown away (see the note in
+  `nets.py:forward`). So "B" currently means "masked context, flattened", not
+  "CNN encoder". Wiring it in is an architecture change rather than a bug fix,
+  and would make results incomparable with every run recorded here.
 - Gradient-norm clipping, and out-of-range continuous draws clamped rather than
   zeroed after retries.
 - Checkpoints and logs go to an explicit run directory instead of `./saved_model`
@@ -344,6 +504,8 @@ that; the rest are corrections.
 | port decode | `int(emb * 1670)`, then uniform within the bucket | empirical within-bucket distribution from `port_vocab` |
 | port scaling | `/65535` encode, `/1670` decode | `/1670` both ways |
 | CSV header | written headerless, read with header inference | headerless both ways |
+| class label | carried in the data, **not modelled** | modelled as a fitted one-hot block, generated before every other column |
+| feature width | fixed 16 | `16 + len(labels)`, fitted per dataset |
 
 **The unidirectional/bidirectional mismatch is the one that still costs
 information.** Zeek gives four volume counters; STAN's vector has room for two,
@@ -356,11 +518,14 @@ fix and is not implemented.
 Fields with no counterpart are simply not modelled. `flg`, `fwd`, `stos` are
 NetFlow concepts absent from Zeek; `conn_state`, `history`, `service`,
 `missed_bytes`, `local_orig`/`local_resp` and the `label_*` columns are Zeek/UWF
-concepts absent from NetFlow. Upstream models none of them and neither do we —
-`emit()` resamples them from the template's marginal distribution. **Their
-marginals are right and their correlation with the flow is absent**, so
-generated rows can carry `service=dns` on a TCP:4848 flow. Do not feed those
-columns to anything that keys on them.
+concepts absent from NetFlow. Upstream models none of them, and neither do we,
+with one exception: the **class label is modelled** here (see above). The rest —
+`conn_state`, `history`, `service`, `missed_bytes`, `local_orig`/`local_resp` —
+`emit()` resamples from the template's marginal distribution. **Their marginals
+are right and their correlation with the flow is absent**, so generated rows can
+carry `service=dns` on a TCP:4848 flow. Do not feed those columns to anything
+that keys on them. `label_technique` and `label_cve` are a middle case: still
+resampled, but conditioned on the generated tactic.
 
 One more: the UWF parquet schema is itself a renaming of Zeek `conn.log`
 (`id.orig_h` -> `src_ip_zeek`, and three more), plus `community_id`, `datetime`
