@@ -14,6 +14,7 @@ PREPARED_DIR = BUILD_DIR / "prepared"
 RUNS_DIR = BUILD_DIR / "runs"
 GENERATED_DIR = BUILD_DIR / "generated"
 FIGURES_DIR = BUILD_DIR / "figures"
+TRACES_DIR = BUILD_DIR / "traces"
 
 # Filenames written into a prepared/ or run/ directory.
 TRAIN_CSV = "train.csv"

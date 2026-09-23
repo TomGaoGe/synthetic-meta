@@ -307,6 +307,54 @@ def test_support_penalty():
     check("support_penalty=0 reproduces upstream", off.support_penalty == 0.0)
 
 
+def test_overlay_containment():
+    """The overlay must land inside the primary window when it can fit.
+
+    Median-to-median centring can still hang the secondary off one end when the
+    two spans are comparable, and traffic at one end is concatenated rather than
+    interleaved -- which is the entire point of the overlay.
+    """
+    print("\noverlay containment")
+    from stanlab.overlay import align_onto
+
+    day = 86400.0
+    base = 1_700_000_000.0
+    # Primary spans 6 days; secondary spans 4 and sits 200 days earlier, offset
+    # within its own window so the medians do not line up with the spans.
+    primary = make_flows(300, seed=31)
+    primary["ts"] = np.linspace(base, base + 6 * day, 300)
+    secondary = make_flows(200, seed=32)
+    secondary["ts"] = np.linspace(base - 200 * day, base - 196 * day, 200)
+    # Skew the secondary's median toward its end.
+    secondary.loc[secondary.index[:150], "ts"] = np.linspace(
+        base - 197.5 * day, base - 196 * day, 150)
+    secondary = secondary.sort_values("ts").reset_index(drop=True)
+
+    merged, report = align_onto(primary, secondary, snap="day")
+    check("secondary lands inside the primary window",
+          report["secondary_inside_primary_window"],
+          f"{report['secondary_span_after_shift']} vs {report['primary_span']}")
+    check("shift is a whole number of days", report["shift_days"] % 1 == 0,
+          str(report["shift_days"]))
+    check("hour-of-day is preserved", report["hour_of_day_preserved"])
+    check("no rows lost", len(merged) == len(primary) + len(secondary))
+    check("merged frame is sorted by ts", merged["ts"].is_monotonic_increasing)
+
+    # The two classes must actually alternate, not sit end to end.
+    merged["mal"] = merged["label"].ne("none")
+    primary_ids = set(map(id, primary.index))  # noqa: F841 - clarity only
+    switches = int((merged["mal"].to_numpy()[1:] != merged["mal"].to_numpy()[:-1]).sum())
+    check("a secondary that fits does not simply sit at one end", switches > 1,
+          f"{switches} class switches")
+
+    # A secondary too long to fit must still merge, and still warn via the flag.
+    long_secondary = secondary.copy()
+    long_secondary["ts"] = np.linspace(base - 200 * day, base - 190 * day, len(secondary))
+    _, long_report = align_onto(primary, long_secondary, snap="day")
+    check("an oversized secondary reports that it does not fit",
+          not long_report["secondary_inside_primary_window"])
+
+
 def test_windowing():
     print("\nwindowing")
     window = 5
@@ -459,6 +507,7 @@ if __name__ == "__main__":
     test_model_layout()
     test_hour_matches_timestamps()
     test_support_penalty()
+    test_overlay_containment()
     test_windowing()
     test_gap_resolution()
     test_heavy_tailed_columns_are_log_scaled()

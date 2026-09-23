@@ -391,6 +391,68 @@ destabilize and sampling starts throwing `Normal(scale=inf)`.
 
 ---
 
+## Per-anchor traces for downstream classification
+
+```bash
+make traces                  # or: python -m stanlab traces --select release=UWF-ZeekData24
+```
+
+Writes one interleaved benign/attack trace per qualifying anchor host to
+`build/traces/`, in the canonical schema, plus a `manifest.json`. These are for
+training a downstream classifier — they are **real** traffic, not generated.
+
+One file per host, because STAN models a single host and the canonical frame is
+single-host; mixing hosts would put one machine's benign chatter next to
+another's attack traffic on a shared clock.
+
+**The attack week is a knob on class balance.** Attack volume for the same host
+varies ~7x across the five attack weeks, so `traces` picks, per host, the week
+giving the most benign-heavy mix that still clears `--min-flows`. The benign
+side pools *both* benign weeks. On `UWF-ZeekData24`:
+
+| anchor | flows | benign | tactics | switches | port-only acc |
+|---|---|---|---|---|---|
+| `143.88.11.10` | 572 | 49.7% | 2 | 46 | 97.0% |
+| `143.88.10.12` | 1138 | 23.8% | 1 | 20 | 93.2% |
+| `143.88.6.11` | 1612 | 19.9% | 4 | 26 | 97.6% |
+| `143.88.12.12` | 1463 | 18.0% | 4 | 20 | 97.3% |
+| `143.88.9.12` | 1540 | 16.6% | 4 | 40 | 99.0% |
+| `143.88.1.18` | 1769 | 14.9% | 5 | 42 | 97.6% |
+
+"switches" is how often the trace alternates benign<->attack; a trace that
+merely concatenated the two captures would show 1.
+
+**Two things to know before training on these.**
+
+*The interleaving is constructed.* Every week in this dataset is 100% one class,
+so no host was ever recorded doing both at once. `align_onto` shifts the attack
+half onto the benign timeline, snapped to whole days so hour-of-day survives,
+and now slides to the nearest whole-day offset that lands it *inside* the benign
+window — traffic hanging off one end is concatenated, not interleaved. Say so in
+anything published from these traces.
+
+*`port_only_accuracy` is the baseline to beat.* Attack traffic sits on ports
+benign traffic never touches — 4848 above all — so a majority-class lookup on
+`dst_port` alone already scores **93-99%** per flow, and only two or three ports
+appear in both classes. A sequence model that merely matches that number has
+learned the port, not the traffic. Either report the baseline alongside any
+result, or drop `dst_port` to force the model onto pacing and burst structure.
+The manifest records the figure per trace so it cannot be quietly omitted.
+
+Selecting several specific weeks (what pools the two benign captures) works by
+repeating the key:
+
+```bash
+python -m stanlab preprocess --tag x --select release=UWF-ZeekData24 \
+  'week=2024-10-27 - 2024-11-03' 'week=2024-11-03 - 2024-11-10' \
+  --overlay 'week=2024-03-24 - 2024-03-31' --anchor-ip 143.88.1.18
+```
+
+Omitting `week` still means *every* week, which on this dataset pulls the attack
+weeks in alongside the benign ones.
+
+---
+
 ## Known defects
 
 **Generated pacing runs ~1.7x slow.** Real traffic averages 41.7 s/flow for the

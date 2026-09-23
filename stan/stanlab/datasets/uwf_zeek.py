@@ -41,6 +41,13 @@ V1_RENAME = {
 METRIC_DIR_PREFIX = "_parquet_"
 
 
+def _as_list(value):
+    """Normalize a selector that may be a single value or several."""
+    if value is None:
+        return []
+    return list(value) if isinstance(value, (list, tuple, set)) else [value]
+
+
 class UwfZeekAdapter(DatasetAdapter):
     name = "uwf_zeek"
     selectors = ("release", "week", "tactic", "format")
@@ -129,10 +136,24 @@ class UwfZeekAdapter(DatasetAdapter):
                 root = release_dir / "parquet"
                 if not root.is_dir():
                     continue
-                week_dirs = [root / week] if week else [
-                    p for p in sorted(root.iterdir())
-                    if p.is_dir() and not p.name.startswith(METRIC_DIR_PREFIX)
-                ]
+                # A list of weeks selects exactly those; no week means every
+                # week, which is not the same thing -- on this dataset that
+                # pulls the attack weeks in alongside the benign ones.
+                if week:
+                    week_dirs = []
+                    for name in _as_list(week):
+                        d = root / name
+                        if not d.is_dir():
+                            raise FileNotFoundError(
+                                f"No such week {name!r} under {root}. "
+                                f"Run 'make datasets' to see what is available."
+                            )
+                        week_dirs.append(d)
+                else:
+                    week_dirs = [
+                        p for p in sorted(root.iterdir())
+                        if p.is_dir() and not p.name.startswith(METRIC_DIR_PREFIX)
+                    ]
                 for week_dir in week_dirs:
                     paths.extend(sorted(week_dir.glob("*.parquet")))
             else:

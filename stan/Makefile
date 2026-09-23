@@ -10,6 +10,7 @@ TAG     ?= default
 SELECT  ?=
 EPOCHS  ?=
 ROWS    ?= 10000
+RELEASE ?= UWF-ZeekData24
 
 # ── Meta ──────────────────────────────────────────────────────────────────────
 .PHONY: help
@@ -47,6 +48,10 @@ generate: ## Sample synthetic flows (TAG=, ROWS=)
 visualize: ## Chart generated vs real traffic (TAG=)
 	@$(STANLAB) visualize --tag $(TAG)
 
+.PHONY: traces
+traces: ## Build one interleaved benign/attack trace per anchor host
+	@$(STANLAB) traces --select release=$(RELEASE)
+
 .PHONY: all
 all: preprocess train generate visualize ## Run the full pipeline end to end
 
@@ -57,5 +62,5 @@ test: ## Run the encoding / windowing round-trip checks
 
 .PHONY: clean
 clean: ## Delete build artifacts (keeps downloaded data)
-	@rm -rf build/prepared build/runs build/generated
+	@rm -rf build/prepared build/runs build/generated build/figures build/traces
 	@echo "[OK]    Cleaned build/"

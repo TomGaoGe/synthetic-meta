@@ -4,19 +4,34 @@ import argparse
 import logging
 import sys
 
-from stanlab import datasets, generate, preprocess, train, visualize
+from stanlab import datasets, generate, preprocess, traces, train, visualize
 from stanlab.config import Config
-from stanlab.paths import FIGURES_DIR, GENERATED_DIR, PREPARED_DIR, RUNS_DIR, resolve
+from stanlab.paths import FIGURES_DIR, GENERATED_DIR, PREPARED_DIR, RUNS_DIR, TRACES_DIR, resolve
 
 
 def _parse_selection(pairs):
-    """``--select release=UWF-ZeekData24 week='2024-03-03 - 2024-03-10'`` -> dict."""
+    """``--select release=UWF-ZeekData24 week='2024-03-03 - 2024-03-10'`` -> dict.
+
+    Repeating a key collects its values into a list, so several specific weeks
+    can be selected at once::
+
+        --select release=UWF-ZeekData24 'week=2024-10-27 - 2024-11-03' \
+                                        'week=2024-11-03 - 2024-11-10'
+
+    Omitting the key entirely still means "every week", which is a different
+    thing: on this dataset that would pull the attack weeks in too.
+    """
     selection = {}
     for pair in pairs or []:
         if "=" not in pair:
             raise SystemExit(f"--select expects key=value, got {pair!r}")
         key, value = pair.split("=", 1)
-        selection[key.strip()] = value.strip()
+        key, value = key.strip(), value.strip()
+        if key in selection:
+            prev = selection[key]
+            selection[key] = (prev if isinstance(prev, list) else [prev]) + [value]
+        else:
+            selection[key] = value
     return selection
 
 
@@ -85,6 +100,24 @@ def build_parser():
                    help="Write the canonical schema instead of the dataset's native one")
     p.add_argument("--seed", type=int)
 
+    # ── traces ────────────────────────────────────────────────────────────────
+    p = sub.add_parser("traces",
+                       help="Build one interleaved benign/attack trace per anchor host")
+    p.add_argument("--out", help="Output directory (default: build/traces)")
+    p.add_argument("--dataset", help="Dataset name")
+    p.add_argument("--select", nargs="*", metavar="KEY=VALUE",
+                   help="Dataset selectors, e.g. release=UWF-ZeekData24")
+    p.add_argument("--data-root", help="Override the dataset's data root")
+    p.add_argument("--anchor", dest="anchors", action="append",
+                   help="Restrict to this anchor IP (repeatable; default: every host that qualifies)")
+    p.add_argument("--anchor-mode", choices=["source", "either"], default="source")
+    p.add_argument("--snap", choices=["day", "none"], default="day")
+    p.add_argument("--min-flows", type=int, default=500,
+                   help="Skip hosts whose trace would be smaller than this (default: 500)")
+    p.add_argument("--min-benign-pct", type=float, default=10.0,
+                   help="Skip hosts below this benign share (default: 10)")
+    p.add_argument("--keep-duplicates", action="store_true")
+
     # ── visualize ─────────────────────────────────────────────────────────────
     p = sub.add_parser("visualize", help="Chart generated flows against the real ones")
     p.add_argument("--run", help="Run directory (default: build/runs/<tag>)")
@@ -148,6 +181,20 @@ def _dispatch(args, config):
             overlay=_parse_selection(args.overlay) if args.overlay else None,
             anchor_mode=args.anchor_mode,
             snap=args.snap,
+        )
+    elif args.command == "traces":
+        traces.run(
+            config,
+            dataset=config.get("dataset", args.dataset),
+            out_dir=args.out or TRACES_DIR,
+            selection=_parse_selection(args.select),
+            data_root=args.data_root,
+            anchors=args.anchors,
+            anchor_mode=args.anchor_mode,
+            snap=args.snap,
+            min_flows=args.min_flows,
+            min_benign_pct=args.min_benign_pct,
+            keep_duplicates=args.keep_duplicates,
         )
     elif args.command == "train":
         train.run(
