@@ -132,7 +132,7 @@ population.
 |---|---|
 | `distributions.png` | ECDFs of bytes, packets, duration, inter-arrival gap |
 | `categoricals.png` | Top-N destination ports, destination IPs, protocol mix, benign vs malicious |
-| `timeline.png` | Cumulative flows vs elapsed time; hour-of-day profile |
+| `timeline.png` | Cumulative share vs elapsed time; hour-of-day profile |
 | `timeline_by_class.png` | The same two clocks, split into malicious and benign |
 
 **Continuous columns are ECDFs on a log x-axis, not histograms.** Flow features
@@ -155,9 +155,12 @@ panel is what made that visible.
 
 **Timing uses elapsed hours from the first flow, never wall-clock.** Real and
 generated cover different absolute spans; plotting them against one date axis
-would imply an alignment that does not exist. Cumulative-flows-vs-elapsed-time
-puts both series in the same units on one scale, so a generated timeline that
-runs too long shows up as a shallower curve — no second y-axis.
+would imply an alignment that does not exist. Cumulative *share* against
+elapsed time puts both series in the same units on one scale, so a generated
+timeline that runs too long reads as a shallower curve reaching 1.0 later — no
+second y-axis. Share rather than raw count, because the number of generated
+flows is a command-line argument: plotting absolute counts would make the two
+curves differ partly because of a flag.
 
 **`timeline_by_class.png` exists because the two clocks disagree.** Rows are
 the class, columns are the clock, and reading only one column gives the
@@ -455,31 +458,68 @@ weeks in alongside the benign ones.
 
 ## Known defects
 
-**Generated pacing runs ~1.7x slow.** Real traffic averages 41.7 s/flow for the
-anchor's attack traffic; generated is 70.2. The hour-of-day profile shows it
-directly: the real attack is flat at 1/24 (CV 0.02), the generated one swings
-(CV 0.60).
+### Choose the generation length before reading any of this
 
-The cause is understood. Every continuous feature is normalized into [0, 1] and
-several pile against the lower bound — the normalized median inter-arrival gap
-is **0.005** — but the GMM heads are unbounded, so **26.8%** of the fitted mass
-for the gap column lands outside [0, 1]. `STANSynthesizer._draw` rejects
-out-of-range draws and retries, which is truncation, and truncating a component
-straddling zero pushes its mass right. Small gaps inflate; the timeline
-stretches.
+`--rows N` makes flow count an *input*, which quietly biases every timing
+comparison: ask for more flows than the model was trained on and it must invent
+a proportionally longer timeline. Two honest settings:
 
-Four fixes were tried and measured. **Every one was worse than doing nothing:**
+```bash
+# count-matched: same number of flows as the real trace, for distribution plots
+python -m stanlab generate --tag mixed118 --rows 2174
 
-| variant | gap p90 | s/flow | hour CV |
-|---|---|---|---|
-| real | 0.43 | **41.7** | **0.02** |
-| current code | 1.67 | 70.2 | 0.60 |
-| 4x training epochs (800) | — | 127.6 | 0.67 |
-| + out-of-support penalty | — | 88.6 | 0.78 |
-| truncated likelihood | 25.30 | 377.1 | 0.48 |
-| truncated + penalty | 530.38 | 213.5 | 0.48 |
+# time-matched: same elapsed span, so flow count becomes an OUTPUT
+python -m stanlab generate --tag mixed118 --duration 218771
+```
 
-Worth knowing *why*, so none of them gets retried:
+Time-matched is the better test of pacing: if the rate were right you would get
+~2174 flows back. It returns **3018 (+39%)**.
+
+### Pacing is unbiased but high-variance
+
+Measured at matched flow count across four seeds, on the middle 80% of attack
+traffic (full span is outlier-sensitive and overstates the problem):
+
+| | attack flows | p10-p90 span | flows/hour | benign share |
+|---|---|---|---|---|
+| real | 2051 | 19.2h | **85** | **5.7%** |
+| seed 1 | 2096 | 28.9h | 58 | 3.6% |
+| seed 7 | 2134 | 23.0h | 74 | 1.8% |
+| seed 42 | 2159 | 21.0h | 82 | 0.7% |
+| seed 99 | 2144 | 13.8h | 124 | 1.4% |
+
+The mean rate (84.5) lands on the real one (85), so there is **no systematic
+slowdown** — the defect is spread, roughly +-40% per run. The hour-of-day
+profile shows the same thing: the real attack is flat at 1/24 (CV 0.02) because
+it ran continuously for a day; the generated one is noisy.
+
+Benign traffic is a separate and *consistent* defect: 0.7-3.6% against a real
+5.7%, under-produced in every seed. Shorter runs are worse and noisier.
+
+### Why: an unbounded mixture on bounded features
+
+Every continuous feature is normalized into [0, 1] and several pile against the
+lower bound — the normalized median inter-arrival gap is **0.005** — but the GMM
+heads are unbounded, so **26.8%** of the gap head's fitted mass falls outside
+the range. `STANSynthesizer._draw` rejects out-of-range draws and retries, which
+is truncation, and truncating a component straddling zero pushes its mass right.
+
+Four fixes were tried. All were worse than doing nothing:
+
+| variant | s/flow | hour CV |
+|---|---|---|
+| current code | 70.2 | 0.60 |
+| 4x training epochs (800) | 127.6 | 0.67 |
+| + out-of-support penalty | 88.6 | 0.78 |
+| truncated likelihood | 377.1 | 0.48 |
+| truncated + penalty | 213.5 | 0.48 |
+
+> Those runs all generated 5000 flows — 2.3x the training set — so the absolute
+> numbers sit in the over-generation regime and overstate the defect. They share
+> that setting, so the ranking between them holds; the 26.8% figure is measured
+> on training contexts and does not depend on generation length at all.
+
+Worth knowing *why*, so none gets retried:
 
 - **More epochs made it worse** while the likelihood improved. `bin_loss` is
   evaluated only at observed targets, so mass drifting out of range is free;
@@ -489,22 +529,23 @@ Worth knowing *why*, so none of them gets retried:
   mass a component keeps inside [0, 1] *rewards* components that leave the range
   and keep a sliver inside, because the divisor tends to zero.
 - **The out-of-support penalty** was meant to stop that flight. Alone it drags
-  components off a boundary the data genuinely occupies; combined with
-  truncation it is worse than either.
+  components off a boundary the data genuinely occupies; with truncation it is
+  worse than either.
 
-The conclusion is that a Gaussian mixture is the wrong family for [0, 1] data
-massed at a boundary. A **Beta or logit-normal mixture** is the natural one, and
-that is a modelling change rather than a loss tweak. Not implemented.
-`out_of_support_mass()` survives as the diagnostic that located this, and
-`support_penalty` as an option defaulting to 0.
+A Gaussian mixture is the wrong family for [0, 1] data massed at a boundary. A
+**Beta or logit-normal mixture** is the natural one — a modelling change rather
+than a loss tweak, and not implemented. `out_of_support_mass()` survives as the
+diagnostic that located this, and `support_penalty` as an option defaulting to 0.
+
+### Other
 
 **The `arch_mode: B` CNN encoder is dead code.** `forward` computes `out_window`
 and the next line re-flattens `out` instead, so the encoder runs on every pass
 and is discarded. "B" therefore means "masked context, flattened". Wiring it in
 would *enlarge* the model rather than shrink it — the stack has two max-pools
 and 128 output channels, so its output is 4.8x the flattened context at
-`window=5` and 6.8x at `window=50`. Making a long window affordable needs
-adaptive pooling added, which upstream never had.
+`window=5` and 6.8x at `window=50`. A long window needs adaptive pooling added,
+which upstream never had.
 
 **`dim_window: 5` spans very little history.** At a median malicious gap of
 0.028 s, only **15%** of 5-flow training contexts contain a pause >60s, and

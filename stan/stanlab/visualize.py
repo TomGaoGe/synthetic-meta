@@ -233,11 +233,16 @@ def plot_timeline(real, gen, out_path):
     """
     fig, axes = _figure(1, 2, (12, 4.6), "Timing — real vs generated")
 
-    ax = axes[0]
-    for df, color, key in ((real, REAL, "real"), (gen, GEN, "gen")):
-        hours = (df["ts"].to_numpy() - df["ts"].iloc[0]) / 3600.0
-        ax.plot(hours, np.arange(1, len(df) + 1), color=color, linewidth=2, label=LABELS[key])
-    _style(ax, "Cumulative flows vs elapsed time", "hours from first flow", "flows")
+    # Cumulative *share*, not raw count: the number of generated flows is a
+    # command-line argument, so plotting absolute counts makes the two curves
+    # differ partly because of a flag. On share, a generated timeline that runs
+    # too long still reads correctly — as a shallower curve reaching 1.0 later.
+    _cumulative_share(
+        axes[0],
+        ((real, float(real["ts"].iloc[0]), REAL, "real"),
+         (gen, float(gen["ts"].iloc[0]), GEN, "gen")),
+        f"Cumulative share vs elapsed time ({len(real):,} real / {len(gen):,} generated)",
+    )
 
     _hour_profile(axes[1], ((real, REAL, "real"), (gen, GEN, "gen")),
                   "Hour-of-day profile — all traffic")
