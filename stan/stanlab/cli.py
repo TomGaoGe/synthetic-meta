@@ -4,9 +4,10 @@ import argparse
 import logging
 import sys
 
-from stanlab import datasets, generate, preprocess, traces, train, visualize
+from stanlab import datasets, generate, preprocess, synthesize, traces, train, visualize
 from stanlab.config import Config
-from stanlab.paths import FIGURES_DIR, GENERATED_DIR, PREPARED_DIR, RUNS_DIR, TRACES_DIR, resolve
+from stanlab.paths import (FIGURES_DIR, GENERATED_DIR, PREPARED_DIR, RUNS_DIR,
+                           SYNTH_TRACES_DIR, TRACES_DIR, resolve)
 
 
 def _parse_selection(pairs):
@@ -118,6 +119,19 @@ def build_parser():
                    help="Skip hosts below this benign share (default: 10)")
     p.add_argument("--keep-duplicates", action="store_true")
 
+    # ── synth-traces ──────────────────────────────────────────────────────────
+    p = sub.add_parser("synth-traces",
+                       help="Train one model per anchor and generate a synthetic twin of each trace")
+    p.add_argument("--traces", help="Real traces directory (default: build/traces)")
+    p.add_argument("--out", help="Output directory (default: build/traces_synth)")
+    p.add_argument("--dataset", help="Dataset name")
+    p.add_argument("--data-root", help="Override the dataset's data root")
+    p.add_argument("--anchor", dest="anchors", action="append",
+                   help="Restrict to this anchor IP (repeatable)")
+    p.add_argument("--epochs", type=int)
+    p.add_argument("--window", type=int)
+    p.add_argument("--seed", type=int)
+
     # ── visualize ─────────────────────────────────────────────────────────────
     p = sub.add_parser("visualize", help="Chart generated flows against the real ones")
     p.add_argument("--run", help="Run directory (default: build/runs/<tag>)")
@@ -195,6 +209,15 @@ def _dispatch(args, config):
             min_flows=args.min_flows,
             min_benign_pct=args.min_benign_pct,
             keep_duplicates=args.keep_duplicates,
+        )
+    elif args.command == "synth-traces":
+        synthesize.run(
+            config,
+            dataset=config.get("dataset", args.dataset),
+            traces_dir=args.traces or TRACES_DIR,
+            out_dir=args.out or SYNTH_TRACES_DIR,
+            epochs=args.epochs, window=args.window, seed=args.seed,
+            anchors=args.anchors, data_root=args.data_root,
         )
     elif args.command == "train":
         train.run(

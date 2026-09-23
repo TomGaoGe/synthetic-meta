@@ -456,6 +456,60 @@ weeks in alongside the benign ones.
 
 ---
 
+### Synthetic twins of the traces
+
+```bash
+make synth-traces            # or: python -m stanlab synth-traces --epochs 200
+```
+
+Trains one model per anchor and writes a synthetic counterpart of each real
+trace to `build/traces_synth/`, same anchor, same schema, same flow count, same
+start timestamp — so a classifier can train on one and test on the other with no
+further alignment. One model per anchor is a constraint, not a choice: STAN
+bakes a single anchor IP and one set of fitted normalization constants into the
+encoding.
+
+Generation is count-matched on purpose. `--rows` makes flow count an input, and
+asking for more flows than the model saw forces a proportionally longer invented
+timeline (see below).
+
+| anchor | flows | benign real → synth | span h real → synth | port-only real → synth |
+|---|---|---|---|---|
+| `143.88.11.10` | 572 | 49.7% → 35.7% | 132 → 115 | 97.0% → 93.4% |
+| `143.88.10.12` | 1138 | 23.8% → 15.2% | 133 → 62 | 93.2% → 93.3% |
+| `143.88.6.11` | 1612 | 19.9% → 34.1% | 133 → 153 | 97.6% → 95.2% |
+| `143.88.12.12` | 1463 | 18.0% → 4.4% | 134 → 49 | 97.3% → 98.2% |
+| `143.88.9.12` | 1540 | 16.6% → **0.5%** | 135 → **2.3** | 99.0% → 99.6% |
+| `143.88.1.18` | 1769 | 14.9% → 6.3% | 133 → 99 | 97.6% → 97.9% |
+
+**What transfers.** Tactic coverage is complete — every synthetic trace contains
+every tactic its real counterpart has, including Exfiltration on `143.88.1.18`
+at 5/5. `port_only_accuracy` tracks closely on both sides, so the port-to-label
+relationship survives. Benign share correlates +0.70 with the real one.
+
+**What does not.** Benign share is off by 12.5 points on average and always low
+except `143.88.6.11`. `143.88.9.12` fails outright: 0.5% benign against 16.6%,
+and 2.3 hours of timeline against 134.5 — a 58x compression. **Treat that trace
+as unusable.**
+
+The two failures are one failure. Benign flows are what carry the long gaps —
+the anchor's benign traffic is sparse background chatter spread over days, while
+attack traffic is packed into bursts — so a model that under-produces benign
+flows also loses the gaps that stretch the timeline:
+
+```
+143.88.9.12   real   256 benign flows   gap p99 = 9343s   span 134.5h
+              synth    8 benign flows   gap p99 =    1s   span   2.3h
+```
+
+Across the six anchors, synthetic benign share and span ratio correlate
+**+0.83**. Fixing the benign under-production would largely fix the timelines,
+which points at the same boundary problem described next: benign flows sit in
+the long-gap tail, and that is exactly the region the unbounded mixture handles
+worst.
+
+---
+
 ## Known defects
 
 ### Choose the generation length before reading any of this

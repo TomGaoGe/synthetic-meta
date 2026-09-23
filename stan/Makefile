@@ -52,6 +52,10 @@ visualize: ## Chart generated vs real traffic (TAG=)
 traces: ## Build one interleaved benign/attack trace per anchor host
 	@$(STANLAB) traces --select release=$(RELEASE)
 
+.PHONY: synth-traces
+synth-traces: ## Train per-anchor models and generate a synthetic twin of each trace
+	@$(STANLAB) synth-traces $(if $(EPOCHS),--epochs $(EPOCHS),)
+
 .PHONY: all
 all: preprocess train generate visualize ## Run the full pipeline end to end
 
@@ -62,5 +66,5 @@ test: ## Run the encoding / windowing round-trip checks
 
 .PHONY: clean
 clean: ## Delete build artifacts (keeps downloaded data)
-	@rm -rf build/prepared build/runs build/generated build/figures build/traces
+	@rm -rf build/prepared build/runs build/generated build/figures build/traces build/traces_synth
 	@echo "[OK]    Cleaned build/"
