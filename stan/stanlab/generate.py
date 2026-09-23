@@ -13,6 +13,7 @@ import json
 import logging
 
 import numpy as np
+import pandas as pd
 import torch
 
 from stanlab.datasets import get_adapter
@@ -43,34 +44,44 @@ def run(config, run_dir, out_path, rows=None, duration=None, checkpoint="latest"
     meta = json.loads((run_dir / SELECTION_JSON).read_text())
 
     stan = STANSynthesizer(dim_window=window, arch_mode=arch_mode, run_dir=run_dir,
-                           **config.model_kwargs())
+                           support_penalty=config.get("support_penalty", None),
+                           **config.model_kwargs(encoder))
     stan.load_model(checkpoint)
     logger.info("Loaded checkpoint %r from %s (device=%s)", checkpoint, run_dir, device)
 
+    # decode() rebuilds timestamps from the generated gaps, starting here, so
+    # the sampler derives hour-of-day from the same clock. Without it a flow's
+    # hour column contradicts the timestamp it is decoded to.
+    base_ts = encoder.ts_start if start_ts is None else start_ts
+    # Fractional, not the whole hour: a run starting at 07:58 is two minutes
+    # from the next bucket, and truncating to 7 would hold the derived hour a
+    # step behind the decoded timestamps for most of every hour.
+    start_hour = (float(base_ts) % 86400.0) / 3600.0
+
     with torch.no_grad():
         if duration is not None:
-            logger.info("Sampling %.0f seconds of traffic", duration)
-            feats = stan.time_series_sample(duration, gap_fn=encoder.gap_to_seconds)
+            logger.info("Sampling %.0f seconds of traffic from hour %.2f", duration, start_hour)
+            feats = stan.time_series_sample(duration, gap_fn=encoder.gap_to_seconds,
+                                            start_hour=start_hour)
         else:
-            logger.info("Sampling %d flows", rows)
-            feats = stan.sample(rows)
+            logger.info("Sampling %d flows from hour %.2f", rows, start_hour)
+            feats = stan.sample(rows, gap_fn=encoder.gap_to_seconds, start_hour=start_hour)
     logger.info("Sampled %d flows", len(feats))
 
     canonical = encoder.decode(feats, start_ts=start_ts, seed=seed)
     _report(canonical, encoder.anchor_ip)
 
+    adapter = get_adapter(meta["dataset"])
     if raw:
         result = canonical
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        (result.to_csv(out_path, index=False) if out_path.suffix == ".csv"
+         else result.to_parquet(out_path, index=False))
     else:
-        adapter = get_adapter(meta["dataset"])
         template = load_template(config, meta)
         result = adapter.emit(canonical, template)
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    if out_path.suffix == ".csv":
-        result.to_csv(out_path, index=False)
-    else:
-        result.to_parquet(out_path, index=False)
+        # The adapter owns its output formats — Zeek writes JSON lines, UWF parquet.
+        adapter.write(result, out_path)
     logger.info("Wrote %d rows -> %s", len(result), out_path)
     return result
 
@@ -88,3 +99,4 @@ def _report(canonical, anchor_ip):
     )
     top_ports = canonical["dst_port"].value_counts().head(5).to_dict()
     logger.info("  top destination ports: %s", top_ports)
+    logger.info("  labels: %s", canonical["label"].value_counts().to_dict())

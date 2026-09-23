@@ -24,7 +24,8 @@ from torch.distributions import Normal, OneHotCategorical
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 class SingleTaskNet(nn.Module):
-    def __init__(self, dim_in, dim_out, dim_window=1, mask_mode=None, encoder_arch=None, decoder_arch=None, model_tag=None):
+    def __init__(self, dim_in, dim_out, dim_window=1, mask_mode=None, encoder_arch=None,
+                 decoder_arch=None, model_tag=None, support_penalty=0.0):
         super().__init__()
         # data dimension
         self.model_tag = model_tag
@@ -50,15 +51,21 @@ class SingleTaskNet(nn.Module):
                 self.mask[dim_window, col_i] = mask_mode[col_i]
 
         curr_in = dim_in * dim_window if mask_mode is None else dim_in * (dim_window+1)
-        # curr_in = dim_in * (dim_window+1)
         if encoder_arch is not None:
             self.window_cnn_network = self.make_layers(encoder_arch)
-            # self.window_fc = nn.Linear(dim_in, dim_in)
-            curr_in = 96
+            # Upstream hardcoded `curr_in = 96` here. That is not the CNN's
+            # output size — `forward` computes `out_window` and then discards
+            # it, so the decoder is fed the *flattened masked context*, whose
+            # size is dim_in * (dim_window + 1). 96 is simply 16 * 6, the value
+            # that expression takes for UGR'16's 16 features and a 5-row
+            # window. Any other feature width raised a shape error inside
+            # nn.Linear. Leaving `curr_in` as computed above is correct for
+            # every width and changes nothing at 16.
         assert decoder_arch[0] in ['gmm', 'softmax'], "Unknown Decoder Type"
         self.decoder_type = decoder_arch[0]
         if self.decoder_type == 'gmm':
-            self.gmm_network = MixtureDensityNetwork(curr_in, dim_out, n_components=decoder_arch[1])
+            self.gmm_network = MixtureDensityNetwork(curr_in, dim_out, n_components=decoder_arch[1],
+                                                     support_penalty=support_penalty)
         else: #softmax
             self.dec_network = self.make_decs(curr_in, dim_out, hidden_dim=decoder_arch[1], is_onehot=True)
 
@@ -71,6 +78,11 @@ class SingleTaskNet(nn.Module):
             # out_window = out[:, :-1, :]
             # out_row = out[:, -1, :]
 
+            # NOTE: out_window is computed and then dropped — the line below
+            # re-flattens `out`, not `out_window`. This is upstream behaviour,
+            # kept deliberately: wiring the encoder in is an architecture
+            # change, not a bug fix, and it does not belong in a commit about
+            # feature layout. See README § Provenance.
             out_window = torch.unsqueeze(out, 1)
             out_window = self.window_cnn_network(out_window)
             out_window = out_window.view(out_window.size()[0], -1)
@@ -204,8 +216,10 @@ class MixtureDensityNetwork(nn.Module):
     dim_out: int; dimensionality of the response variable
     n_components: int; number of components in the mixture model
     """
-    def __init__(self, dim_in, dim_out, n_components):
+    def __init__(self, dim_in, dim_out, n_components, support_penalty=0.0):
         super().__init__()
+        #: Weight on the out-of-[0,1] mass penalty; 0 reproduces upstream.
+        self.support_penalty = float(support_penalty)
         self.pi_network = CategoricalNetwork(dim_in, n_components)
         self.normal_network = MixtureDiagNormalNetwork(dim_in, dim_out,
                                                        n_components)
@@ -219,14 +233,73 @@ class MixtureDensityNetwork(nn.Module):
     def cdf_func(self, sigma, mu, value):
         return 0.5 * (1 + torch.erf((value - mu) * sigma.reciprocal() / math.sqrt(2)))
 
+    def out_of_support_mass(self, pi, normal):
+        """Mixture probability mass outside [0, 1], per context.
+
+        Every continuous feature is normalized into [0, 1], but the mixture is
+        unbounded, so it can and does place mass where no value can exist.
+        Measured on a trained gap head: **26.8%**. Retained as a diagnostic —
+        it is what located the train/sample mismatch in :meth:`bin_loss` — and
+        as an optional penalty, which is off by default.
+
+        That mass is not inert. ``STANSynthesizer._draw`` rejects out-of-range
+        draws and retries, which is truncation — and truncating a component
+        that straddles zero pushes its mass to the *right*. Inter-arrival gaps
+        have a normalized median of 0.005, sitting hard against the lower
+        bound, so the spill inflates precisely the small gaps that dominate the
+        data. It is why training longer made sampled pacing worse while the
+        likelihood improved: sharper components spill more, and ``bin_loss``
+        never sees it.
+        """
+        lo = normal.cdf(torch.zeros_like(normal.loc))
+        hi = 1.0 - normal.cdf(torch.ones_like(normal.loc))
+        return torch.sum(pi.probs * (lo + hi).sum(dim=2), dim=1)
+
     def bin_loss(self, pi, normal, y):
+        """Binned likelihood: the probability each component puts in y's bin.
+
+        Left as upstream had it, deliberately. This head has a known defect —
+        generated inter-arrival gaps run ~2.2x long, stretching the sampled
+        timeline — and the cause is understood: every continuous feature is
+        normalized into [0, 1] and several pile against the lower bound (the
+        normalized median gap is 0.005), but a Gaussian mixture is unbounded,
+        so 26.8% of the fitted mass lands outside the range. The sampler
+        rejects and retries those draws, which truncates, and truncating a
+        component that straddles zero pushes its mass to the right.
+
+        Four fixes were tried and measured against a real 41.7 s/flow; every
+        one made pacing *worse* than the 70.2 s/flow this loss gives:
+
+        ===========================  ========  ========  =========
+        variant                       gap p90    s/flow    hour CV
+        ===========================  ========  ========  =========
+        this loss (baseline)             1.67      70.2       0.60
+        4x the training epochs              -     127.6       0.67
+        + out-of-support penalty            -      88.6       0.78
+        truncated to [0, 1]             25.30     377.1       0.48
+        truncated + penalty            530.38     213.5       0.48
+        ===========================  ========  ========  =========
+
+        Truncation is the principled correction — it makes the fitted density
+        the one the sampler draws from — and it did fix the median inflation
+        (0.121 -> 0.083). But dividing by the mass a component keeps inside
+        [0, 1] *rewards* components that flee the range and leave a sliver
+        behind, since the divisor goes to zero. The penalty was meant to stop
+        that flight; together they were worse still, because the penalty also
+        drags components off a boundary the data genuinely occupies.
+
+        The conclusion is that this is the wrong distribution family, not a
+        loss bug: [0, 1] data massed at a boundary wants a Beta or
+        logit-normal mixture. That is a real modelling change and is not
+        implemented. See README "Known defects".
+        """
         binwidth = 1.0/200 /2.0
         y = y.unsqueeze(1).expand_as(normal.loc)
-        # loglik = self.cdf_func(normal.scale, normal.loc, y+binwidth) - self.cdf_func(normal.scale, normal.loc, y-binwidth)
         loglik = normal.cdf(y + binwidth) - normal.cdf(y - binwidth)
         loglik = torch.prod(loglik, dim=2)
         loss = -torch.log(torch.sum(pi.probs * loglik, dim=1)+1e-10)
-
+        if self.support_penalty:
+            loss = loss + self.support_penalty * self.out_of_support_mass(pi, normal)
         return torch.mean(loss)
 
     def loss(self, pi, normal, y):

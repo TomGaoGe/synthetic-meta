@@ -16,10 +16,15 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from stanlab.encoding import DIM, NetflowEncoder, port_to_class  # noqa: E402
+from stanlab.config import Config  # noqa: E402
+from stanlab.encoding import (  # noqa: E402
+    BASE_DIM, BENIGN, NetflowEncoder, port_to_class,
+)
 from stanlab.windowing import build_window_rows, write_windowed_csv  # noqa: E402
 
 ANCHOR = "10.1.2.3"
+# A benign majority plus three tactics, so the fitted label block has width 4.
+TACTICS = [BENIGN, "Credential Access", "Reconnaissance", "Exfiltration"]
 FAILURES = []
 
 
@@ -49,7 +54,7 @@ def make_flows(n=1000, seed=0):
         "duration": rng.exponential(1.5, n),
         "bytes": rng.integers(1, 500_000, n),
         "pkts": rng.integers(1, 2000, n),
-        "label": "none",
+        "label": rng.choice(TACTICS, n, p=[0.4, 0.35, 0.2, 0.05]),
     })
 
 
@@ -60,7 +65,7 @@ def test_roundtrip():
     feats, _ = encoder.encode(flows)
     back = encoder.decode(feats, start_ts=flows["ts"].iloc[0], seed=0)
 
-    check("feature array shape", feats.shape == (len(flows), DIM), str(feats.shape))
+    check("feature array shape", feats.shape == (len(flows), encoder.dim), str(feats.shape))
     check("all features within [0,1]", bool(((feats >= 0) & (feats <= 1)).all()),
           f"min={feats.min():.3f} max={feats.max():.3f}")
 
@@ -127,14 +132,185 @@ def test_targets():
     check("octet classes are integers in range",
           bool((targets[:, 7:11] % 1 == 0).all() and (targets[:, 7:11] < 256).all()))
     check("continuous columns untouched", bool(np.allclose(targets[:, 0:5], feats[:, 0:5])))
-    check("one-hot groups untouched", bool(np.allclose(targets[:, 11:16], feats[:, 11:16])))
+    check("one-hot groups untouched", bool(np.allclose(targets[:, 11:], feats[:, 11:])))
     check("direction is still one-hot", bool((targets[:, 11:13].sum(axis=1) == 1).all()))
     check("protocol is still one-hot", bool((targets[:, 13:16].sum(axis=1) == 1).all()))
+    check("label is still one-hot",
+          bool((targets[:, encoder.col_label].sum(axis=1) == 1).all()))
+
+
+def test_labels():
+    """The class label is a modelled one-hot column, fitted per dataset."""
+    print("\nlabel column")
+    flows = make_flows(500, seed=11)
+    encoder = NetflowEncoder.fit(flows, anchor_ip=ANCHOR)
+
+    check("vocabulary covers every observed label",
+          set(encoder.labels) == set(TACTICS), str(encoder.labels))
+    check("BENIGN is pinned to index 0", encoder.labels[0] == BENIGN, encoder.labels[0])
+    check("remaining labels are sorted", encoder.labels[1:] == sorted(encoder.labels[1:]))
+    check("width is BASE_DIM + n_labels", encoder.dim == BASE_DIM + len(TACTICS),
+          f"{encoder.dim} vs {BASE_DIM + len(TACTICS)}")
+    check("label block sits after the core",
+          encoder.label_columns == list(range(BASE_DIM, BASE_DIM + len(TACTICS))))
+
+    feats, _ = encoder.encode(flows)
+    block = feats[:, encoder.col_label]
+    check("label block is exactly one-hot",
+          bool((block.sum(axis=1) == 1).all() and np.isin(block, (0.0, 1.0)).all()))
+
+    back = encoder.decode(feats, start_ts=flows["ts"].iloc[0], seed=0)
+    check("label survives the round trip",
+          bool((back["label"].to_numpy() == flows["label"].to_numpy()).all()),
+          f"{int((back['label'].to_numpy() != flows['label'].to_numpy()).sum())} differ")
+    check("class balance is preserved",
+          back["label"].value_counts().to_dict() == flows["label"].value_counts().to_dict())
+
+    # A tactic the training slice never saw has no column; it must fall back to
+    # BENIGN rather than land in some other tactic's column.
+    unseen = flows.copy()
+    unseen["label"] = "Lateral Movement"
+    idx = encoder.label_indices(unseen["label"])
+    check("unknown labels fall back to BENIGN", bool((idx == 0).all()))
+    check("encoding an unknown label stays one-hot",
+          bool((encoder.encode(unseen)[0][:, encoder.col_label].sum(axis=1) == 1).all()))
+
+
+def test_model_layout():
+    """config/stan.yaml carries the core; the encoder contributes the label block."""
+    print("\nmodel layout")
+    encoder = NetflowEncoder.fit(make_flows(200, seed=12), anchor_ip=ANCHOR)
+    core = Config.load().model_kwargs()
+    kwargs = Config.load().model_kwargs(encoder)
+
+    check("dim_in matches the encoder", kwargs["dim_in"] == encoder.dim,
+          f"{kwargs['dim_in']} vs {encoder.dim}")
+    check("label block is a discrete one-hot group",
+          encoder.label_columns in kwargs["discrete_columns"], str(kwargs["discrete_columns"]))
+    check("every column has a head",
+          set(kwargs["execute_order"]) == set(core["execute_order"]) | {BASE_DIM})
+
+    # The mask is progressive, so a column can only condition on columns that
+    # come before it. The whole point of modelling the label is that port,
+    # protocol and volume are drawn given it.
+    order = kwargs["execute_order"]
+    at = order.index(BASE_DIM)
+    check("label is generated after hour-of-day", order.index(0) < at, f"position {at}")
+    check("label is generated before port, protocol and volume",
+          all(at < order.index(c) for c in (5, 6, 13, 2, 3, 4)), f"position {at}")
+
+    # Constructing the synthesizer is the real check that the layout is
+    # self-consistent: it raises on any column that is neither continuous nor
+    # discrete, and builds one head per entry in execute_order.
+    from stanlab.model import STANSynthesizer
+    stan = STANSynthesizer(dim_window=5, arch_mode="B", **kwargs)
+    check("synthesizer builds one head per column",
+          len(stan.models) == len(order), f"{len(stan.models)} vs {len(order)}")
+    check("label head has one output per class",
+          stan.categorical_columns_dim[BASE_DIM] == encoder.n_labels)
+
+    # A layout that constructs but cannot run is the failure mode here: upstream
+    # hardcoded the decoder's input width to 96 (= 16 * 6), which is only right
+    # for a 16-feature vector with a 5-row window. Push one real batch through
+    # every head at the fitted width — that is the check the shape bug needed.
+    import torch
+    batch = torch.rand(4, 6, encoder.dim)
+    for col in order:
+        target = stan._get_variable_i(torch.rand(4, encoder.dim), col)
+        loss = float(stan.models[col].loss(batch, target, bin_type=True).mean())
+        if not np.isfinite(loss):
+            check(f"forward pass for column {col}", False, f"loss={loss}")
+            break
+    else:
+        check(f"every head runs a forward pass at dim_in={encoder.dim}", True)
+
+
+def test_hour_matches_timestamps():
+    """The generated hour must agree with the timestamp decode gives the flow.
+
+    Time is encoded twice — hour of day (column 0) and inter-arrival gap
+    (column 1) — and decode rebuilds timestamps from the gaps alone. Drawing
+    the hour independently, as upstream's `sample` did, gave each flow an hour
+    contradicting its own timestamp. This is a property check on the sampler's
+    clock, so it uses untrained models: no checkpoint is needed to verify that
+    the two views of time are derived from the same quantity.
+    """
+    print("\nhour-of-day agrees with decoded timestamps")
+    from stanlab.model import STANSynthesizer
+
+    flows = make_flows(300, seed=21)
+    encoder = NetflowEncoder.fit(flows, anchor_ip=ANCHOR)
+    stan = STANSynthesizer(dim_window=5, arch_mode="B",
+                           **Config.load().model_kwargs(encoder))
+
+    start_ts = float(flows["ts"].iloc[0])
+    start_hour = (start_ts % 86400.0) / 3600.0
+    feats = stan.sample(120, gap_fn=encoder.gap_to_seconds, start_hour=start_hour)
+
+    drawn = np.rint(np.clip(feats[:, 0], 0, 1) * 24).astype(int) % 24
+    decoded = pd.to_datetime(
+        encoder.decode(feats, start_ts=start_ts, seed=0)["ts"], unit="s").dt.hour.to_numpy()
+
+    # Exact for most flows; off by one bucket where a gap crosses the hour
+    # boundary after the hour column was written (see _sample_rows).
+    off = np.abs(((drawn - decoded + 12) % 24) - 12)
+    check("first flow starts at the requested hour", drawn[0] == int(start_hour) % 24,
+          f"{drawn[0]} vs {int(start_hour) % 24}")
+    check("hour agrees with the timestamp for >90% of flows",
+          float((off == 0).mean()) > 0.9, f"{100*(off==0).mean():.0f}% exact")
+    check("no flow is off by more than one hour bucket", int(off.max()) <= 1,
+          f"max {int(off.max())}")
+
+
+def test_support_penalty():
+    """Mixture mass outside [0, 1] must cost something.
+
+    The binned likelihood is evaluated only at observed targets, so a component
+    that drifts out of the feature range is free under it. The sampler then
+    rejects those draws and retries — truncation, which shifts the mass back
+    inward and distorts exactly the features that pile against a boundary.
+    """
+    print("\nout-of-support penalty")
+    import torch
+    from stanlab.model.nets import MixtureDensityNetwork
+
+    torch.manual_seed(0)
+    net = MixtureDensityNetwork(dim_in=8, dim_out=1, n_components=2, support_penalty=1.0)
+
+    class Pi:  # stand-in for OneHotCategorical: only .probs is used
+        def __init__(self, p): self.probs = p
+
+    inside = torch.distributions.Normal(torch.tensor([[[0.5]]]), torch.tensor([[[0.02]]]))
+    outside = torch.distributions.Normal(torch.tensor([[[-0.5]]]), torch.tensor([[[0.02]]]))
+    one = Pi(torch.tensor([[1.0]]))
+
+    check("a component inside [0,1] has ~no out-of-support mass",
+          float(net.out_of_support_mass(one, inside)) < 1e-6,
+          f"{float(net.out_of_support_mass(one, inside)):.4f}")
+    check("a component centred outside [0,1] is ~all out-of-support",
+          float(net.out_of_support_mass(one, outside)) > 0.99,
+          f"{float(net.out_of_support_mass(one, outside)):.4f}")
+
+    straddling = torch.distributions.Normal(torch.tensor([[[0.0]]]), torch.tensor([[[0.2]]]))
+    check("a component straddling zero is ~half out-of-support",
+          abs(float(net.out_of_support_mass(one, straddling)) - 0.5) < 0.02,
+          f"{float(net.out_of_support_mass(one, straddling)):.4f}")
+
+    # The penalty must actually reach the loss, and must not disturb a model
+    # that is already inside the range.
+    y = torch.tensor([[0.5]])
+    off = MixtureDensityNetwork(dim_in=8, dim_out=1, n_components=2, support_penalty=0.0)
+    check("penalty raises the loss for an out-of-range mixture",
+          float(net.bin_loss(one, outside, y)) > float(off.bin_loss(one, outside, y)) + 0.9)
+    check("penalty leaves an in-range mixture alone",
+          abs(float(net.bin_loss(one, inside, y)) - float(off.bin_loss(one, inside, y))) < 1e-5)
+    check("support_penalty=0 reproduces upstream", off.support_penalty == 0.0)
 
 
 def test_windowing():
     print("\nwindowing")
     window = 5
+    DIM = BASE_DIM  # any fixed width; windowing does not care how wide a flow is
     feats = np.arange(10 * DIM, dtype=float).reshape(10, DIM)
     targets = feats * 100
     rows = build_window_rows(feats, targets, window)
@@ -279,6 +455,10 @@ def test_persistence():
 if __name__ == "__main__":
     test_roundtrip()
     test_targets()
+    test_labels()
+    test_model_layout()
+    test_hour_matches_timestamps()
+    test_support_penalty()
     test_windowing()
     test_gap_resolution()
     test_heavy_tailed_columns_are_log_scaled()

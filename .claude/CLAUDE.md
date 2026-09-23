@@ -145,13 +145,14 @@ make test       # encoding/windowing round-trip checks
 
 **Two data facts that drive the workflow** (both documented in `stan/README.md`):
 
-1. **STAN models one host.** The 16-feature vector carries a single IP (the *remote* end) plus a direction flag; the other endpoint is the anchor, implicitly. Feeding it multi-host traffic silently discards the destination IP for every flow the anchor isn't part of. Always pass `--anchor-ip`.
+1. **STAN models one host.** The feature vector carries a single IP (the *remote* end) plus a direction flag; the other endpoint is the anchor, implicitly. Feeding it multi-host traffic silently discards the destination IP for every flow the anchor isn't part of. Always pass `--anchor-ip`.
 2. **UWF weekly captures are ~100% one class.** `2024-03-03` is 100% attack (15 attacker hosts, port 4848 credential brute-force); `2024-10-27` is 100% benign (98% DNS). To model a host doing both, `--overlay` shifts one week onto the other's timeline, snapped to whole days so hour-of-day (feature 0) survives. `stanlab/overlay.py` holds `align_onto()` and `filter_anchor()`.
 
 Key structure — see `stan/README.md` for the full data-format spec:
 
 - **`stanlab/datasets/`** — the pluggability seam. Each adapter maps its dataset's native schema onto a **canonical flow frame** (`ts, src_ip, dst_ip, src_port, dst_port, proto, duration, bytes, pkts, label`) via `load()`, and back again via `emit()`. Adding a dataset = one file + one line in `datasets/__init__.py`. Nothing else is dataset-aware.
-- **`stanlab/encoding.py`** — canonical ↔ STAN's 16-feature vector. Encode and decode live in one class deliberately: upstream split them across two methods that drifted apart. Normalization constants are **fitted per dataset** and persisted to `encoding.json` (upstream hardcoded UGR'16 statistics, which is what destabilized the mixture-density heads on other data).
+- **`stanlab/encoding.py`** — canonical ↔ STAN's feature vector. Encode and decode live in one class deliberately: upstream split them across two methods that drifted apart. Normalization constants are **fitted per dataset** and persisted to `encoding.json` (upstream hardcoded UGR'16 statistics, which is what destabilized the mixture-density heads on other data).
+- **The feature width is not a constant.** 16 fixed core columns plus a one-hot block for the class labels the encoder fitted, so `model.dim_in` in `config/stan.yaml` describes the core only and `Config.model_kwargs(encoder)` returns the real layout. The label is generated *second*, right after hour-of-day, so port, protocol and volume are all conditioned on whether the flow is attack traffic. Changing the label vocabulary invalidates existing checkpoints.
 - **`stanlab/model/`** — vendored from ShengzheXu/stan (`stannetflow/synthesizers/`), trimmed to the netflow path. Several upstream bugs are fixed here; `stan/README.md` § Provenance lists them. The most consequential: `sample()` now routes through `_fill_variable_i`, without which generated ports, protocol and direction all decode wrong.
 - **Artifacts** — `build/prepared/<tag>/` (train.csv + encoding.json), `build/runs/<tag>/` (checkpoints + train_loss.csv), `build/generated/<tag>.parquet`. Both `stan/data/` and `stan/build/` are gitignored.
 

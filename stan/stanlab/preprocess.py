@@ -11,8 +11,10 @@ mismatched statistics.
 import json
 import logging
 
+import pandas as pd
+
 from stanlab.datasets import get_adapter
-from stanlab.encoding import DIM, NetflowEncoder
+from stanlab.encoding import NetflowEncoder
 from stanlab.overlay import align_onto, filter_anchor
 from stanlab.paths import ENCODING_JSON, SELECTION_JSON, TRAIN_CSV, resolve
 from stanlab.windowing import write_windowed_csv
@@ -74,8 +76,9 @@ def run(config, dataset, out_dir, selection=None, anchor_ip=None, max_rows=None,
         "selection": selection,
         "data_root": str(data_root),
         "window": window,
-        "dim": DIM,
-        "row_width": (window + 2) * DIM,
+        "dim": encoder.dim,
+        "row_width": (window + 2) * encoder.dim,
+        "labels": encoder.labels,
         "n_flows": int(len(canonical)),
         "clipped": clipped,
         "anchor_ip": anchor_ip,
@@ -129,8 +132,30 @@ def load_canonical(config, meta, data_root=None):
 
 
 def load_template(config, meta, data_root=None, limit=50_000):
-    """Re-read a sample of the source data, for ``adapter.emit`` at generate time."""
+    """Re-read a sample of the source data, for ``adapter.emit`` at generate time.
+
+    An overlaid run trained on two captures, so the template covers both. Taking
+    it from the primary selection alone gives ``emit`` a pool with none of the
+    attack traffic in it — every resampled column then carries benign-week
+    marginals no matter what the model generated.
+    """
     adapter = get_adapter(meta["dataset"])
     ds_config = config.dataset_config(meta["dataset"])
     root = resolve(data_root or meta.get("data_root") or ds_config.get("data_root", "data"))
-    return adapter.template(root, limit=limit, **meta["selection"])
+    template = adapter.template(root, limit=limit, **meta["selection"])
+
+    if meta.get("overlay"):
+        second = adapter.template(root, limit=limit, **{**meta["selection"], **meta["overlay"]})
+        if list(second.columns) == list(template.columns):
+            template = pd.concat([template, second], ignore_index=True)
+            logger.info("Template covers both captures (%d rows)", len(template))
+        else:
+            # Different releases can carry different schema versions; emit keys
+            # its output columns off the template, so a mismatched concat would
+            # inject all-null columns into the generated file.
+            logger.warning(
+                "Overlay template has a different schema (%s); using the primary "
+                "capture only. Resampled columns will not reflect the overlay.",
+                sorted(set(second.columns) ^ set(template.columns))[:5],
+            )
+    return template

@@ -1,4 +1,4 @@
-"""Canonical flows <-> STAN's 16-feature vector.
+"""Canonical flows <-> STAN's feature vector.
 
 One class owns both directions. The upstream ``NetflowFormatTransformer`` split
 encode (``transfer``) and decode (``rev_transfer``) across two methods that were
@@ -12,22 +12,31 @@ The normalization constants are *fitted* on the training data and persisted to
 different dataset those push features outside [0, 1], which is where the GMM
 heads destabilize.
 
-Feature layout (16 columns), matching ``model.categorical_columns`` in
-``config/stan.yaml``:
+Feature layout. The first ``BASE_DIM`` columns are fixed and match
+``model.*`` in ``config/stan.yaml``; the label block that follows is **fitted
+per dataset**, so the total width is ``BASE_DIM + len(labels)``:
 
-    [0]     hour of day / 24
-    [1]     log1p(inter-arrival gap) / log1p(gap_max)
-    [2]     log1p(bytes) / logb_max
-    [3]     log1p(pkts) / logp_max
-    [4]     log1p(duration) / log1p(dur_max)
-    [5]     local port   (bucketed, 1670 classes)
-    [6]     remote port  (bucketed, 1670 classes)
-    [7-10]  remote IP octets o1..o4, each / 256
-    [11-12] direction one-hot [outbound, inbound]
-    [13-15] protocol one-hot [tcp, udp, other]
+    [0]      hour of day / 24
+    [1]      log1p(inter-arrival gap) / log1p(gap_max)
+    [2]      log1p(bytes) / logb_max
+    [3]      log1p(pkts) / logp_max
+    [4]      log1p(duration) / log1p(dur_max)
+    [5]      local port   (bucketed, 1670 classes)
+    [6]      remote port  (bucketed, 1670 classes)
+    [7-10]   remote IP octets o1..o4, each / 256
+    [11-12]  direction one-hot [outbound, inbound]
+    [13-15]  protocol one-hot [tcp, udp, other]
+    [16-...] class label one-hot, fitted (index 0 is always BENIGN)
 
 "Local" means the anchor host; "remote" is the other end. Which of src/dst is
 which is recorded by the direction one-hot, so the pair round-trips exactly.
+
+The label is a **one-hot block rather than a single scaled class id**, for the
+same reason protocol is. Class ids are ordinal; tactics are not, and a lone
+``class / n_classes`` column would tell the context CNN that Exfiltration sits
+numerically between Defense Evasion and Initial Access. Ports and IP octets
+tolerate that encoding because they genuinely are ordered and far too wide to
+one-hot; a handful of tactics are neither.
 """
 
 import ipaddress
@@ -39,9 +48,11 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
 
-DIM = 16
+#: Width of the dataset-independent core. The label block extends it, so the
+#: full width is ``NetflowEncoder.dim`` — there is no module-level total.
+BASE_DIM = 16
 N_PORT_CLASSES = 1670
 N_OCTET_CLASSES = 256
 HOURS = 24
@@ -56,8 +67,14 @@ COL_REMOTE_PORT = 6
 COL_OCTETS = slice(7, 11)
 COL_DIRECTION = slice(11, 13)
 COL_PROTO = slice(13, 16)
+COL_LABEL_START = 16  # the fitted label one-hot begins here and runs to the end
 
 PROTOS = ("tcp", "udp", "other")
+
+#: Canonical label for a flow that fell inside no attack window. Pinned to
+#: index 0 of every fitted vocabulary so "not an attack" means the same thing
+#: across runs and datasets.
+BENIGN = "none"
 
 CANONICAL_COLUMNS = [
     "ts",
@@ -117,6 +134,27 @@ def build_port_vocab(ports):
     return vocab
 
 
+def normalize_label(value):
+    """Canonicalize one label. Blank / missing / whitespace all mean BENIGN."""
+    if pd.isna(value):
+        return BENIGN
+    return str(value).strip() or BENIGN
+
+
+def build_label_vocab(labels):
+    """The class labels to model, with BENIGN pinned to index 0.
+
+    Fitted from the data rather than hardcoded, exactly like the port
+    vocabulary: "the set of MITRE tactics" is a property of a capture, and the
+    next dataset will label traffic differently. Sorting the rest keeps the
+    block's column order stable across re-runs of the same selection, which
+    matters because checkpoints are indexed by column number.
+    """
+    seen = {normalize_label(v) for v in pd.Series(list(labels), dtype=object)}
+    seen.discard(BENIGN)
+    return [BENIGN] + sorted(seen)
+
+
 def ip_to_octets(series):
     """Dotted IPv4 strings -> (n, 4) int array. Unparseable addresses -> 0.0.0.0.
 
@@ -165,11 +203,49 @@ class NetflowEncoder:
         # real data) is smaller than one linear bin, so 51% of values collapsed
         # into a single indistinguishable target.
         self.log_dur_max = np.log1p(self.dur_max)
+        self.labels = list(stats["labels"])
         # JSON keys are strings; restore int keys.
         self.port_vocab = {
             int(k): {int(p): c for p, c in v.items()}
             for k, v in stats.get("port_vocab", {}).items()
         }
+
+    # ── derived layout ────────────────────────────────────────────────────────
+    #
+    # The label block's width is fitted, so every consumer that needs the total
+    # feature width asks the encoder for it rather than importing a constant.
+
+    @property
+    def n_labels(self):
+        return len(self.labels)
+
+    @property
+    def dim(self):
+        return BASE_DIM + self.n_labels
+
+    @property
+    def label_columns(self):
+        """The column indices of the label one-hot block."""
+        return list(range(COL_LABEL_START, COL_LABEL_START + self.n_labels))
+
+    @property
+    def col_label(self):
+        return slice(COL_LABEL_START, COL_LABEL_START + self.n_labels)
+
+    def label_indices(self, labels):
+        """Label values -> vocabulary indices. Unknown labels fall back to BENIGN."""
+        lookup = {name: i for i, name in enumerate(self.labels)}
+        names = [normalize_label(v) for v in pd.Series(list(labels), dtype=object)]
+        unknown = sorted({n for n in names if n not in lookup})
+        if unknown:
+            # Not an error: encode() is also used on held-out data, and a tactic
+            # the training slice never saw has no column to go in. Say so loudly
+            # rather than silently relabelling attack traffic as benign.
+            logger.warning(
+                "%d label(s) outside the fitted vocabulary %s -> encoded as %r: %s",
+                len(unknown), self.labels, BENIGN, ", ".join(unknown[:5]),
+            )
+        return np.array([lookup.get(n, 0) for n in names], dtype=np.int64)
 
     # ── fit / persist ─────────────────────────────────────────────────────────
 
@@ -202,6 +278,7 @@ class NetflowEncoder:
             "logp_max": cap(log_pkts, 1.0),
             "dur_max": cap(duration, 1.0),
             "ts_start": float(ts.min()) if len(ts) else 0.0,
+            "labels": build_label_vocab(canonical.get("label", pd.Series(dtype=object))),
             "quantile": quantile,
             "n_fit_rows": int(len(canonical)),
             "port_vocab": build_port_vocab(
@@ -217,6 +294,9 @@ class NetflowEncoder:
             len(canonical), stats["anchor_ip"], stats["gap_max"],
             stats["logb_max"], stats["logp_max"], stats["dur_max"],
         )
+        logger.info("  %d label classes (%d feature columns): %s",
+                    len(stats["labels"]), BASE_DIM + len(stats["labels"]),
+                    ", ".join(stats["labels"]))
         return cls(stats)
 
     @staticmethod
@@ -246,14 +326,14 @@ class NetflowEncoder:
     # ── encode ────────────────────────────────────────────────────────────────
 
     def encode(self, canonical):
-        """Canonical flows -> (n, 16) float array with every value in [0, 1].
+        """Canonical flows -> ``(n, self.dim)`` float array, every value in [0, 1].
 
         Assumes ``canonical`` is sorted by ``ts``. Returns the feature array and
         a dict of clip counts; a large count means the fitted stats do not match
         this data, which is worth surfacing rather than silently absorbing.
         """
         n = len(canonical)
-        feats = np.zeros((n, DIM), dtype=np.float64)
+        feats = np.zeros((n, self.dim), dtype=np.float64)
         clipped = {}
 
         ts = pd.to_numeric(canonical["ts"], errors="coerce").fillna(0.0)
@@ -295,6 +375,10 @@ class NetflowEncoder:
         for i, name in enumerate(PROTOS):
             feats[:, 13 + i] = (proto == name).to_numpy().astype(float)
 
+        if n:
+            labels = canonical["label"] if "label" in canonical else pd.Series([BENIGN] * n)
+            feats[np.arange(n), COL_LABEL_START + self.label_indices(labels)] = 1.0
+
         total_clipped = sum(clipped.values())
         if total_clipped:
             logger.warning(
@@ -315,10 +399,10 @@ class NetflowEncoder:
     def encode_targets(self, feats):
         """Build the training-target row from encoded features.
 
-        Continuous columns (0-4) and the one-hot groups (11-15) stay as they
-        are; the softmax heads for columns 5-10 need integer class ids rather
-        than normalized values, because ``SingleTaskNet.loss`` feeds them
-        straight to ``CrossEntropyLoss``.
+        Continuous columns (0-4) and the one-hot groups (direction, protocol
+        and the label block) stay as they are; the softmax heads for columns
+        5-10 need integer class ids rather than normalized values, because
+        ``SingleTaskNet.loss`` feeds them straight to ``CrossEntropyLoss``.
         """
         targets = feats.copy()
         targets[:, COL_LOCAL_PORT] = np.rint(feats[:, COL_LOCAL_PORT] * N_PORT_CLASSES)
@@ -358,15 +442,18 @@ class NetflowEncoder:
         return out
 
     def decode(self, feats, start_ts=None, seed=None):
-        """(n, 16) generated features -> canonical flows.
+        """``(n, self.dim)`` generated features -> canonical flows.
 
         Expects the same normalized encoding ``encode`` produces. The generator
         guarantees that by routing every sampled column through
         ``STANSynthesizer._fill_variable_i``.
         """
         feats = np.asarray(feats, dtype=np.float64)
-        if feats.ndim != 2 or feats.shape[1] != DIM:
-            raise ValueError(f"Expected an (n, {DIM}) array, got {feats.shape}.")
+        if feats.ndim != 2 or feats.shape[1] != self.dim:
+            raise ValueError(
+                f"Expected an (n, {self.dim}) array ({BASE_DIM} core features + "
+                f"{self.n_labels} label classes), got {feats.shape}."
+            )
         rng = np.random.default_rng(seed)
         n = len(feats)
 
@@ -391,6 +478,10 @@ class NetflowEncoder:
 
         proto_idx = np.argmax(feats[:, COL_PROTO], axis=1)
         out["proto"] = [PROTOS[i] for i in proto_idx]
-        out["label"] = "synthetic"
+
+        # The label is generated, not stamped on afterwards, so a flow's class
+        # is a property of the flow the model produced.
+        label_idx = np.argmax(feats[:, self.col_label], axis=1)
+        out["label"] = [self.labels[i] for i in label_idx]
 
         return out[CANONICAL_COLUMNS]

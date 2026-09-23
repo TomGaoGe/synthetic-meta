@@ -11,7 +11,7 @@ import shutil
 import numpy as np
 import torch
 
-from stanlab.encoding import DIM
+from stanlab.encoding import NetflowEncoder
 from stanlab.model import STANCustomDataLoader, STANSynthesizer, device
 from stanlab.paths import ENCODING_JSON, SELECTION_JSON, TRAIN_CSV, resolve
 
@@ -32,6 +32,7 @@ def run(config, prepared_dir, out_dir, epochs=None, batch_size=None, window=None
     window = config.get("window", window)
     arch_mode = config.get("arch_mode", arch_mode)
     grad_clip = config.get("grad_clip", grad_clip)
+    support_penalty = config.get("support_penalty", None)
     seed = config.get("seed", seed)
 
     torch.manual_seed(seed)
@@ -50,15 +51,20 @@ def run(config, prepared_dir, out_dir, epochs=None, batch_size=None, window=None
             f"window={window}. Re-run preprocess, or pass --window {meta['window']}."
         )
 
-    logger.info("Loading %s (%d flows) on device=%s", train_csv, meta["n_flows"], device)
-    loader = STANCustomDataLoader(train_csv, height=window + 1, width=DIM,
+    # The feature width depends on how many label classes the encoder fitted,
+    # so the layout comes from encoding.json rather than from the config alone.
+    encoder = NetflowEncoder.from_json(prepared_dir / ENCODING_JSON)
+    logger.info("Loading %s (%d flows, %d features incl. %d label classes) on device=%s",
+                train_csv, meta["n_flows"], encoder.dim, encoder.n_labels, device)
+    loader = STANCustomDataLoader(train_csv, height=window + 1, width=encoder.dim,
                                   batch_size=batch_size).get_loader()
 
     stan = STANSynthesizer(
         dim_window=window, arch_mode=arch_mode, run_dir=out_dir,
         lr_continuous=config.get("lr_continuous", lr_continuous),
         lr_discrete=config.get("lr_discrete", lr_discrete),
-        grad_clip=grad_clip, **config.model_kwargs(),
+        grad_clip=grad_clip, support_penalty=support_penalty,
+        **config.model_kwargs(encoder),
     )
 
     logger.info("Training %d column models for %d epochs", len(stan.models), epochs)

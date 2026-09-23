@@ -15,7 +15,15 @@ Local changes versus upstream:
   direction were all decoded wrong (and UDP could never be produced at all).
 * Checkpoints and the loss log go to an explicit ``run_dir`` instead of
   ``./saved_model`` relative to the working directory.
+* ``sample`` derives hour-of-day from the accumulated gaps instead of drawing
+  it, as ``time_series_sample`` did. Both now share one row loop. Time is in
+  the vector twice — hour and inter-arrival gap — and ``decode`` rebuilds the
+  timestamp from the gaps, so a drawn hour contradicted the flow's own
+  timestamp (15.9% agreement, correlation -0.47 on a trained run).
 * Gradient-norm clipping in ``batch_fit``.
+* ``bin_loss`` carries a penalty on mixture mass outside [0, 1] — see
+  ``nets.MixtureDensityNetwork.out_of_support_mass``. Upstream's likelihood is
+  evaluated only at observed targets, so stray mass was free.
 * Out-of-range continuous draws are clamped rather than zeroed after retries.
 * ``STANCustomDataset`` reads with ``header=None`` — the CSV has no header, and
   inferring one silently ate the first flow.
@@ -53,7 +61,7 @@ ARCH = {
 class STANSynthesizer:
     def __init__(self, dim_in, dim_window, discrete_columns=(), categorical_columns=None,
                  execute_order=None, learning_mode="B", arch_mode="A", run_dir=None,
-                 lr_continuous=None, lr_discrete=None, grad_clip=0.0):
+                 lr_continuous=None, lr_discrete=None, grad_clip=0.0, support_penalty=0.0):
         assert learning_mode in ("A", "B"), "Unknown mask type"
         assert arch_mode in ARCH, f"Unknown arch mode {arch_mode!r}"
 
@@ -109,7 +117,8 @@ class STANSynthesizer:
 
             model = SingleTaskNet(dim_in=dim_in, dim_out=dim_out, dim_window=dim_window,
                                   mask_mode=mask_mode, encoder_arch=encoder_arch,
-                                  decoder_arch=decoder_arch, model_tag=col)
+                                  decoder_arch=decoder_arch, model_tag=col,
+                                  support_penalty=support_penalty)
             self.models[col] = model.to(device)
             self.optimizers[col] = optim.Adam(model.parameters(), lr=lr)
             self.schedulers[col] = optim.lr_scheduler.StepLR(self.optimizers[col], step_size=10, gamma=0.9)
@@ -215,35 +224,42 @@ class STANSynthesizer:
         """Slide the window forward one flow, appending a fresh zero row."""
         return torch.cat((context[1:, :], torch.zeros(1, dim_in).to(device)), 0)
 
-    def sample(self, sample_num):
-        """Generate ``sample_num`` flows. Returns an ``(n, dim_in)`` array."""
-        context = self._new_context()
-        rows = []
-        for _ in range(sample_num):
-            for col in self.execute_order:
-                self._fill_variable_i(context, col, self._draw(col, context))
-            rows.append(context[-1, :].clone())
-            context = self._advance(context, self.dim_in)
-        return torch.stack(rows).detach().cpu().numpy()
+    def _sample_rows(self, stop, gap_fn, hour_col=0, gap_col=1, start_hour=0):
+        """The autoregressive row loop, shared by both sampling entry points.
 
-    def time_series_sample(self, time_limit, gap_fn, hour_col=0, gap_col=1):
-        """Generate flows until ``time_limit`` seconds of traffic have elapsed.
+        ``stop(n_rows, elapsed)`` decides when to finish; that is the only thing
+        that differs between generating a row count and generating a duration.
 
-        ``gap_fn`` converts one normalized inter-arrival value back to seconds —
-        pass ``NetflowEncoder.gap_to_seconds``. It is a callable rather than a
-        scale factor because the gap encoding is logarithmic, so elapsed time
-        cannot be accumulated with a multiplication.
+        **Hour-of-day is derived from accumulated gaps, never drawn.** Time
+        enters the feature vector twice — as the hour (column 0) and as the
+        inter-arrival gap (column 1) — and ``NetflowEncoder.decode`` rebuilds
+        the timestamp from the gaps alone. Drawing the hour independently
+        therefore hands each flow an hour that contradicts its own timestamp:
+        measured on a trained run, the two agreed 15.9% of the time (chance is
+        4.2%) and were *negatively* correlated at -0.47, because every long gap
+        pushes the accumulated clock further from the drawn hour. Deriving it
+        keeps the pair consistent and lets a long run walk through the day.
 
-        Hour-of-day is driven by elapsed time rather than sampled, so a long run
-        walks through the day coherently.
+        ``start_hour`` is the (fractional) hour of day the decoded timeline
+        begins at, so the derived hour matches ``decode``'s absolute timestamps
+        rather than sitting at a constant offset from them. It is fractional
+        because a run starting at 07:58 reaches the next bucket two minutes in;
+        rounding it to 7 would hold the derived hour a step behind for most of
+        every hour.
+
+        One residual: the hour is written before this row's own gap is drawn,
+        so it lags by one inter-arrival. Fixing that would mean drawing the gap
+        before the hour, which would stop the gap conditioning on time of day —
+        a worse trade, since traffic rate is strongly diurnal. The lag is below
+        the hour bucket for ~90% of flows.
         """
         context = self._new_context()
-        rows = []
-        elapsed = 0.0
-        while elapsed < time_limit:
+        rows, elapsed = [], 0.0
+        while not stop(len(rows), elapsed):
             for col in self.execute_order:
                 if col == hour_col:
-                    self._fill_variable_i(context, col, (int(elapsed / 3600) % 24) / 24.0)
+                    hour = int(start_hour + elapsed / 3600) % 24
+                    self._fill_variable_i(context, col, hour / 24.0)
                     continue
                 value = self._draw(col, context)
                 self._fill_variable_i(context, col, value)
@@ -252,6 +268,27 @@ class STANSynthesizer:
             rows.append(context[-1, :].clone())
             context = self._advance(context, self.dim_in)
         return torch.stack(rows).detach().cpu().numpy()
+
+    def sample(self, sample_num, gap_fn, hour_col=0, gap_col=1, start_hour=0):
+        """Generate ``sample_num`` flows. Returns an ``(n, dim_in)`` array.
+
+        ``gap_fn`` is required rather than optional: without it the hour would
+        be drawn independently of the timestamps, which is the defect described
+        in :meth:`_sample_rows`. Pass ``NetflowEncoder.gap_to_seconds``.
+        """
+        return self._sample_rows(lambda n, _: n >= sample_num, gap_fn,
+                                 hour_col=hour_col, gap_col=gap_col, start_hour=start_hour)
+
+    def time_series_sample(self, time_limit, gap_fn, hour_col=0, gap_col=1, start_hour=0):
+        """Generate flows until ``time_limit`` seconds of traffic have elapsed.
+
+        ``gap_fn`` converts one normalized inter-arrival value back to seconds —
+        pass ``NetflowEncoder.gap_to_seconds``. It is a callable rather than a
+        scale factor because the gap encoding is logarithmic, so elapsed time
+        cannot be accumulated with a multiplication.
+        """
+        return self._sample_rows(lambda _, elapsed: elapsed >= time_limit, gap_fn,
+                                 hour_col=hour_col, gap_col=gap_col, start_hour=start_hour)
 
     # ── Checkpoints ───────────────────────────────────────────────────────────
 

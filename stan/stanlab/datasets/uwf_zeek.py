@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 
 from stanlab.datasets.base import DatasetAdapter
+from stanlab.encoding import BENIGN
 
 logger = logging.getLogger(__name__)
 
@@ -94,9 +95,20 @@ class UwfZeekAdapter(DatasetAdapter):
 
         return self.finalize(self._to_canonical(raw, tactic=tactic, keep_duplicates=keep_duplicates))
 
-    def template(self, data_root, limit=50_000, format="parquet", **selection):
+    def template(self, data_root, limit=50_000, format="parquet",
+                 keep_duplicates=False, **selection):
+        """A sample of the real data for ``emit`` to resample columns from.
+
+        Applies the same ``Duplicate`` filter as :meth:`load`. Those rows have
+        ambiguous labels — they fell inside overlapping attack windows — so
+        leaving them in the pool lets ``emit`` draw the literal string
+        ``'Duplicate'`` into ``label_technique`` on a generated flow.
+        """
         paths = self.resolve_paths(data_root, format=format, **selection)
-        return self._read(paths[0], format).head(limit)
+        raw = self._read(paths[0], format)
+        if not keep_duplicates and "label_binary" in raw.columns:
+            raw = raw[raw["label_binary"] != "Duplicate"]
+        return raw.head(limit).reset_index(drop=True)
 
     @staticmethod
     def _read(path, format):
@@ -225,16 +237,28 @@ class UwfZeekAdapter(DatasetAdapter):
         out["uid"] = [f"SYN{i:016d}" for i in range(n)]
         out["community_id"] = [f"1:synthetic-{i}" for i in range(n)]
 
+        # The class label is generated, not resampled: it is a modelled column
+        # of the feature vector, so a flow's tactic is a property of the flow.
+        tactic = canonical["label"].astype(str).to_numpy()
+        if "label_tactic" in template.columns:
+            out["label_tactic"] = tactic
+        if "label_binary" in template.columns:
+            out["label_binary"] = np.where(tactic == BENIGN, *self._binary_spelling(template))
+        # Sub-fields of the tactic, drawn given it rather than beside it.
+        for col in ("label_technique", "label_cve"):
+            if col in template.columns and "label_tactic" in template.columns:
+                out[col] = self._resample_conditional(
+                    template[col], template["label_tactic"], tactic, seed)
+
         # Columns the model does not produce: resample from the real column so
         # marginals — including how often the field is null — stay plausible,
         # even though they are not conditioned on the flow.
         passthrough = (
             "conn_state", "history", "service", "local_orig", "local_resp",
-            "missed_bytes", "label_tactic", "label_technique", "label_binary",
-            "label_cve", "vlan",
+            "missed_bytes", "label_cve", "vlan",
         )
         for col in passthrough:
-            if col in template.columns:
+            if col in template.columns and col not in out.columns:
                 out[col] = self._resample(template[col], n, seed)
 
         # Match the template's column order and dtypes exactly so the output is
@@ -246,6 +270,21 @@ class UwfZeekAdapter(DatasetAdapter):
         return result
 
     @staticmethod
+    def _binary_spelling(template):
+        """How this release spells benign / malicious in ``label_binary``.
+
+        Returns ``(benign, malicious)``. Across the UWF releases the column
+        holds the strings ``'False'``/``'True'`` rather than booleans, but the
+        spelling is read off the template rather than assumed, so a release that
+        differs does not silently emit a value no real file contains.
+        """
+        values = template["label_binary"].dropna().astype(str)
+        seen = set(values.unique()) - {"Duplicate"}
+        malicious = next((v for v in ("True", "true", "1") if v in seen), "True")
+        benign = next((v for v in ("False", "false", "0") if v in seen), "False")
+        return benign, malicious
+
+    @staticmethod
     def _orig_share(template):
         """Fraction of total bytes sent by the originator, from real data."""
         if "orig_bytes" not in template.columns or "resp_bytes" not in template.columns:
@@ -254,24 +293,3 @@ class UwfZeekAdapter(DatasetAdapter):
         resp = pd.to_numeric(template["resp_bytes"], errors="coerce").fillna(0)
         total = float((orig + resp).sum())
         return float(orig.sum() / total) if total > 0 else 0.5
-
-    @staticmethod
-    def _resample(series, size, seed):
-        """Draw ``size`` values from a column, preserving its null rate.
-
-        Sampling the column itself rather than its ``value_counts`` keeps NaNs
-        in the pool — ``service`` is null for most real flows, and dropping
-        those would emit a fully-populated column that no real file has.
-        """
-        if series.empty:
-            return pd.Series([pd.NA] * size)
-        return series.sample(n=size, replace=True, random_state=seed).reset_index(drop=True)
-
-    @staticmethod
-    def _match_dtype(values, dtype):
-        """Cast to the template's dtype, tolerating columns that cannot hold NA."""
-        series = pd.Series(values).reset_index(drop=True)
-        try:
-            return series.astype(dtype)
-        except (TypeError, ValueError):
-            return series
