@@ -10,7 +10,7 @@ TAG     ?= default
 SELECT  ?=
 EPOCHS  ?=
 ROWS    ?= 10000
-RELEASE ?= UWF-ZeekData24
+RELEASES ?= UWF-ZeekData24 UWF-ZeekDataFall24-2
 
 # ── Meta ──────────────────────────────────────────────────────────────────────
 .PHONY: help
@@ -50,7 +50,7 @@ visualize: ## Chart generated vs real traffic (TAG=)
 
 .PHONY: traces
 traces: ## Build one interleaved benign/attack trace per anchor host
-	@$(STANLAB) traces --select release=$(RELEASE)
+	@$(STANLAB) traces --select $(foreach r,$(RELEASES),release=$(r))
 
 .PHONY: synth-traces
 synth-traces: ## Train per-anchor models and generate a synthetic twin of each trace

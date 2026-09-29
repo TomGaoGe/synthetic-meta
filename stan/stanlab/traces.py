@@ -7,8 +7,15 @@
 
 The output is *real* traffic whose attack half has been shifted onto the benign
 half's timeline. It is not a real capture: no host in this dataset was recorded
-doing both at once (every week is 100% one class), so the interleaving is
+doing both at once (every week is ~100% one class), so the interleaving is
 constructed. Anything trained on these traces should say so.
+
+Weeks can come from several releases at once (repeat ``release=`` in
+``--select``). A week is classed by its *majority* label, not by whether any
+attack row exists: ``UWF-ZeekDataFall24-2`` has a 516k-flow benign week holding
+3 C2 flows, and an any-attack rule would throw the whole week away. The few
+off-class rows are kept as recorded. A week present in more than one release is
+loaded from each and de-duplicated.
 
 Why one trace per host rather than one big file: STAN models a single host, the
 canonical frame is single-host, and mixing hosts would put one machine's benign
@@ -38,8 +45,48 @@ logger = logging.getLogger(__name__)
 MANIFEST = "manifest.json"
 
 
+def _attack_share(canonical):
+    return float(canonical["label"].ne(BENIGN).mean())
+
+
 def _is_attack_week(canonical):
-    return bool(canonical["label"].ne(BENIGN).any())
+    return _attack_share(canonical) >= 0.5
+
+
+def _load_weeks(adapter, data_root, found, selection, keep_duplicates):
+    """``{week: canonical}`` over every selected release.
+
+    A week name that appears under several releases is loaded from each and
+    de-duplicated, so the same capture is never counted twice.
+    """
+    releases = selection.get("release")
+    releases = set(releases if isinstance(releases, list) else [releases]) if releases else None
+    rest = {k: v for k, v in selection.items() if k not in ("release", "week")}
+
+    sources = {}
+    for f in found:
+        if f.get("week") and (releases is None or f["release"] in releases):
+            sources.setdefault(f["week"], []).append(f["release"])
+    if releases:
+        missing = releases - {r for rs in sources.values() for r in rs}
+        if missing:
+            raise SystemExit(f"No weekly data for release(s) {sorted(missing)} under {data_root}.")
+    if not sources:
+        raise SystemExit(f"No weekly data under {data_root}. Run 'bash get_data.sh'.")
+
+    by_week = {}
+    for week in sorted(sources):
+        frames = [adapter.load(data_root, release=r, week=week,
+                               keep_duplicates=keep_duplicates, **rest)
+                  for r in sources[week]]
+        df = pd.concat(frames, ignore_index=True)
+        if len(frames) > 1:
+            before = len(df)
+            df = df.drop_duplicates().reset_index(drop=True)
+            logger.info("Week %s is in %d releases; dropped %d duplicate rows",
+                        week, len(frames), before - len(df))
+        by_week[week] = df
+    return by_week, sorted({r for rs in sources.values() for r in rs})
 
 
 def _port_only_accuracy(trace):
@@ -90,12 +137,16 @@ def _pick(candidates, min_flows, min_benign_pct):
 
     Attack volume varies ~7x across weeks for the same host, so the week is a
     real knob on class balance — picking the largest week would bury the benign
-    side at under 1%.
+    side at under 1%. "Balanced" means closest to 50/50, not most benign: a host
+    with a DNS loop has ~44k benign flows, and the most benign-heavy pick would
+    be its smallest attack week.
     """
     ok = candidates[candidates.total_flows >= min_flows]
     if ok.empty:
         return ok
-    best = ok.sort_values("benign_pct", ascending=False).groupby("anchor_ip", as_index=False).first()
+    ok = ok.assign(_imbalance=(ok.benign_pct - 50).abs())
+    best = (ok.sort_values("_imbalance").groupby("anchor_ip", as_index=False).first()
+            .drop(columns="_imbalance"))
     return best[best.benign_pct >= min_benign_pct].sort_values("benign_pct", ascending=False)
 
 
@@ -110,17 +161,13 @@ def run(config, dataset, out_dir, selection=None, data_root=None, anchors=None,
     out_dir.mkdir(parents=True, exist_ok=True)
 
     found = adapter.discover(data_root)
-    release = selection.get("release")
-    weeks = sorted({f["week"] for f in found
-                    if f.get("week") and (not release or f["release"] == release)})
-    if not weeks:
-        raise SystemExit(f"No weekly data under {data_root}. Run 'bash get_data.sh'.")
-    logger.info("Reading %d week(s) of %s", len(weeks), release or "all releases")
-
-    by_week = {}
-    for week in weeks:
-        sel = {**selection, "week": week}
-        by_week[week] = adapter.load(data_root, keep_duplicates=keep_duplicates, **sel)
+    by_week, releases = _load_weeks(adapter, data_root, found, selection, keep_duplicates)
+    logger.info("Read %d week(s) from %s", len(by_week), ", ".join(releases))
+    week_attack_share = {w: round(_attack_share(df), 6) for w, df in by_week.items()}
+    for week, share in week_attack_share.items():
+        if 0 < share < 1:
+            logger.info("  %s is %.4f%% attack; off-class rows kept as recorded",
+                        week, 100 * share)
 
     candidates, benign_weeks, attack_weeks = _candidates(by_week, anchor_mode)
     logger.info("benign weeks: %s", ", ".join(benign_weeks))
@@ -171,6 +218,8 @@ def run(config, dataset, out_dir, selection=None, data_root=None, anchors=None,
         "dataset": dataset,
         "data_root": str(data_root),
         "selection": selection,
+        "releases": releases,
+        "week_attack_share": week_attack_share,
         "anchor_mode": anchor_mode,
         "snap": snap,
         "benign_weeks": benign_weeks,
@@ -179,7 +228,9 @@ def run(config, dataset, out_dir, selection=None, data_root=None, anchors=None,
                   "label is the MITRE tactic, or 'none' for benign",
         "caveat": "The attack half is timestamp-shifted onto the benign timeline. "
                   "No host was recorded doing both at once; the interleaving is "
-                  "constructed. port_only_accuracy is what a dst_port lookup table "
+                  "constructed. Weeks are classed by majority label; the few "
+                  "off-class rows in a week are kept as recorded. "
+                  "port_only_accuracy is what a dst_port lookup table "
                   "scores per flow -- treat it as the baseline any classifier must beat.",
         "traces": entries,
     }

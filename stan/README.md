@@ -397,7 +397,7 @@ destabilize and sampling starts throwing `Normal(scale=inf)`.
 ## Per-anchor traces for downstream classification
 
 ```bash
-make traces                  # or: python -m stanlab traces --select release=UWF-ZeekData24
+make traces                  # or: python -m stanlab traces --select release=UWF-ZeekData24 release=UWF-ZeekDataFall24-2
 ```
 
 Writes one interleaved benign/attack trace per qualifying anchor host to
@@ -408,19 +408,41 @@ One file per host, because STAN models a single host and the canonical frame is
 single-host; mixing hosts would put one machine's benign chatter next to
 another's attack traffic on a shared clock.
 
-**The attack week is a knob on class balance.** Attack volume for the same host
-varies ~7x across the five attack weeks, so `traces` picks, per host, the week
-giving the most benign-heavy mix that still clears `--min-flows`. The benign
-side pools *both* benign weeks. On `UWF-ZeekData24`:
+**Weeks come from every selected release.** `make traces` reads
+`UWF-ZeekData24` and `UWF-ZeekDataFall24-2` (override with `RELEASES=`). A week
+is classed by its *majority* label: Fall24-2's Nov 24 week is 516k benign flows
+plus 3 C2 flows, and an any-attack rule would discard it. Off-class rows are kept
+as recorded. A week present in both releases is read from each and de-duplicated.
 
-| anchor | flows | benign | tactics | switches | port-only acc |
-|---|---|---|---|---|---|
-| `143.88.11.10` | 572 | 49.7% | 2 | 46 | 97.0% |
-| `143.88.10.12` | 1138 | 23.8% | 1 | 20 | 93.2% |
-| `143.88.6.11` | 1612 | 19.9% | 4 | 26 | 97.6% |
-| `143.88.12.12` | 1463 | 18.0% | 4 | 20 | 97.3% |
-| `143.88.9.12` | 1540 | 16.6% | 4 | 40 | 99.0% |
-| `143.88.1.18` | 1769 | 14.9% | 5 | 42 | 97.6% |
+**The attack week is a knob on class balance.** Attack volume for the same host
+varies ~7x across weeks, so `traces` picks, per host, the week whose mix is
+closest to 50/50 that still clears `--min-flows`. The benign side pools every
+benign week.
+
+| anchor | attack week | flows | benign | benign that is DNS | tactics | switches | port-only acc |
+|---|---|---|---|---|---|---|---|
+| `143.88.3.12` | 2024-09-22 | 111578 | 39.4% | 99.3% | 1 | 12 | 100.0% |
+| `143.88.7.11` | 2024-03-17 | 87715 | 50.3% | 99.2% | 4 | 1426 | 99.9% |
+| `143.88.5.14` | 2024-11-17 | 78689 | 56.2% | 99.2% | 4 | 40 | 99.6% |
+| `143.88.9.12` | 2024-03-17 | 69019 | 64.1% | 99.3% | 4 | 1352 | 99.9% |
+| `143.88.8.12` | 2024-03-17 | 68677 | 64.6% | 99.0% | 4 | 1352 | 99.9% |
+| `143.88.11.11` | 2024-11-10 | 66335 | 87.5% | 99.8% | 1 | 8 | 100.0% |
+| `143.88.5.11` | 2024-09-22 | 45300 | 98.6% | 99.3% | 1 | 34 | 99.5% |
+| `143.88.10.10` | 2024-09-15 | 44582 | 99.6% | 99.7% | 1 | 10 | 99.6% |
+| `143.88.11.10` | 2024-03-17 | 1937 | 48.0% | 11.3% | 2 | 360 | 94.6% |
+| `143.88.10.12` | 2024-03-03 | 1138 | 23.8% | 1.1% | 1 | 20 | 93.2% |
+| `143.88.6.11` | 2024-03-03 | 1612 | 19.9% | 1.2% | 4 | 26 | 97.6% |
+| `143.88.12.12` | 2024-03-03 | 1463 | 18.0% | 0.8% | 4 | 20 | 97.3% |
+| `143.88.1.18` | 2024-03-24 | 1769 | 14.9% | 1.1% | 5 | 42 | 97.6% |
+
+**The large traces are large because of a DNS loop.** In Fall24-2's benign weeks
+every host queries its own gateway about every 28 s (~3,100 flows/day);
+`143.88.11.11` does the same against `143.88.255.10` in the Oct/Nov weeks. That
+is ~99% of the benign side of every trace above 40k flows. It is kept as real
+benign behaviour — a strictly periodic process is a direct test of whether a
+sequence model learns pacing — but it makes benign-vs-attack trivially
+separable, and outside it no attacker host has more than ~800 benign flows.
+The last four traces predate Fall24-2 and are unchanged by it.
 
 "switches" is how often the trace alternates benign<->attack; a trace that
 merely concatenated the two captures would show 1.
@@ -457,6 +479,9 @@ weeks in alongside the benign ones.
 ---
 
 ### Synthetic twins of the traces
+
+> The table below was produced against the six ZeekData24-only traces, before
+> Fall24-2 was added. It has not been regenerated for the current 13.
 
 ```bash
 make synth-traces            # or: python -m stanlab synth-traces --epochs 200
