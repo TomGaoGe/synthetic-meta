@@ -96,7 +96,7 @@ class UwfZeekAdapter(DatasetAdapter):
              keep_duplicates=False, **_):
         paths = self.resolve_paths(data_root, release=release, week=week, tactic=tactic, format=format)
         logger.info("Reading %d %s file(s)", len(paths), format)
-        frames = [self._read(p, format) for p in paths]
+        frames = self._read_deduplicated(paths, format)
         raw = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
         logger.info("Read %d raw rows", len(raw))
 
@@ -117,18 +117,54 @@ class UwfZeekAdapter(DatasetAdapter):
             raw = raw[raw["label_binary"] != "Duplicate"]
         return raw.head(limit).reset_index(drop=True)
 
+    def _read_deduplicated(self, paths, format):
+        """Read ``paths``, dropping flows another release already supplied.
+
+        Releases overlap: ``ZeekDataFall24-2`` re-publishes two of
+        ``ZeekData24``'s weeks. When a week comes from several releases, a flow
+        (by Zeek ``uid``) is kept from the first release that has it. Only
+        *cross-release* repeats are dropped, so ``keep_duplicates`` still means
+        what it says within one release.
+        """
+        frames, seen = [], {}  # week -> {release: set(uid)}
+        for path in paths:
+            raw = self._read(path, format)
+            if format == "parquet" and "uid" in raw.columns:
+                week, rel = path.parent.name, path.parent.parent.parent.name
+                by_release = seen.setdefault(week, {})
+                other = set().union(*(u for r, u in by_release.items() if r != rel))
+                if other:
+                    before = len(raw)
+                    raw = raw[~raw["uid"].isin(other)]
+                    logger.info("Week %s: dropped %d flows %s repeats from another release",
+                                week, before - len(raw), rel)
+                by_release.setdefault(rel, set()).update(raw["uid"])
+            frames.append(raw)
+        return frames
+
     @staticmethod
     def _read(path, format):
         return pd.read_parquet(path) if format == "parquet" else pd.read_csv(path)
 
     def resolve_paths(self, data_root, release=None, week=None, tactic=None, format="parquet", **_):
         if release:
-            releases = [data_root / release]
+            releases = [data_root / r for r in _as_list(release)]
         elif data_root.is_dir():
             releases = sorted(p for p in data_root.iterdir()
                               if p.is_dir() and not p.name.startswith("."))
         else:
             releases = []
+
+        # A week may live in any of the selected releases, but must live in at
+        # least one; several releases can each hold a copy (see load).
+        if format == "parquet" and week:
+            roots = [r / "parquet" for r in releases]
+            for name in _as_list(week):
+                if not any((root / name).is_dir() for root in roots):
+                    raise FileNotFoundError(
+                        f"No such week {name!r} under {', '.join(map(str, roots))}. "
+                        f"Run 'make datasets' to see what is available."
+                    )
 
         paths = []
         for release_dir in releases:
@@ -140,15 +176,7 @@ class UwfZeekAdapter(DatasetAdapter):
                 # week, which is not the same thing -- on this dataset that
                 # pulls the attack weeks in alongside the benign ones.
                 if week:
-                    week_dirs = []
-                    for name in _as_list(week):
-                        d = root / name
-                        if not d.is_dir():
-                            raise FileNotFoundError(
-                                f"No such week {name!r} under {root}. "
-                                f"Run 'make datasets' to see what is available."
-                            )
-                        week_dirs.append(d)
+                    week_dirs = [root / name for name in _as_list(week) if (root / name).is_dir()]
                 else:
                     week_dirs = [
                         p for p in sorted(root.iterdir())

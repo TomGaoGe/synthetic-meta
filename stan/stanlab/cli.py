@@ -128,7 +128,10 @@ def build_parser():
     p.add_argument("--data-root", help="Override the dataset's data root")
     p.add_argument("--anchor", dest="anchors", action="append",
                    help="Restrict to this anchor IP (repeatable)")
-    p.add_argument("--epochs", type=int)
+    p.add_argument("--epochs", type=int, help="Epochs, or the cap on them with --row-budget")
+    p.add_argument("--row-budget", type=int,
+                   help="Per-trace epochs = budget / flows (capped at --epochs), so every "
+                        "trace sees about the same number of training rows")
     p.add_argument("--window", type=int)
     p.add_argument("--seed", type=int)
 
@@ -218,6 +221,7 @@ def _dispatch(args, config):
             out_dir=args.out or SYNTH_TRACES_DIR,
             epochs=args.epochs, window=args.window, seed=args.seed,
             anchors=args.anchors, data_root=args.data_root,
+            row_budget=args.row_budget,
         )
     elif args.command == "train":
         train.run(

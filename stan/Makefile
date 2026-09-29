@@ -53,8 +53,8 @@ traces: ## Build one interleaved benign/attack trace per anchor host
 	@$(STANLAB) traces --select $(foreach r,$(RELEASES),release=$(r))
 
 .PHONY: synth-traces
-synth-traces: ## Train per-anchor models and generate a synthetic twin of each trace
-	@$(STANLAB) synth-traces $(if $(EPOCHS),--epochs $(EPOCHS),)
+synth-traces: ## Train per-anchor models and generate a synthetic twin of each trace (EPOCHS=, ROW_BUDGET=)
+	@$(STANLAB) synth-traces $(if $(EPOCHS),--epochs $(EPOCHS),) $(if $(ROW_BUDGET),--row-budget $(ROW_BUDGET),)
 
 .PHONY: all
 all: preprocess train generate visualize ## Run the full pipeline end to end

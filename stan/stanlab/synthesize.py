@@ -34,8 +34,21 @@ from stanlab.traces import MANIFEST, _port_only_accuracy
 logger = logging.getLogger(__name__)
 
 
+def _epochs_for(flows, epochs, row_budget):
+    """Epochs for one trace under a fixed training budget.
+
+    Traces now range from ~1k to ~110k flows. A flat epoch count spends ~100x
+    more training on the largest than the smallest; ``row_budget`` instead holds
+    rows-seen (epochs x flows) roughly constant, capped at ``epochs`` so small
+    traces train no longer than they did before.
+    """
+    if not row_budget:
+        return epochs
+    return max(1, min(epochs, round(row_budget / max(flows, 1))))
+
+
 def run(config, dataset, traces_dir, out_dir, epochs=None, seed=None,
-        anchors=None, window=None, data_root=None, prefix="trace"):
+        anchors=None, window=None, data_root=None, prefix="trace", row_budget=None):
     import pandas as pd
 
     traces_dir, out_dir = resolve(traces_dir), resolve(out_dir)
@@ -52,6 +65,7 @@ def run(config, dataset, traces_dir, out_dir, epochs=None, seed=None,
         raise SystemExit(f"No matching traces in {manifest_path}.")
 
     release = real.get("selection", {}).get("release")
+    max_epochs = config.get("epochs", epochs)
     logger.info("Synthesizing %d trace(s) from %s", len(entries), manifest_path)
 
     done, failed = [], []
@@ -59,8 +73,9 @@ def run(config, dataset, traces_dir, out_dir, epochs=None, seed=None,
         anchor = entry["anchor_ip"]
         tag = f"{prefix}-{anchor}"
         started = time.time()
-        logger.info("[%d/%d] %s — %d real flows, %.1f%% benign",
-                    i, len(entries), anchor, entry["flows"], entry["benign_pct"])
+        n_epochs = _epochs_for(entry["flows"], max_epochs, row_budget)
+        logger.info("[%d/%d] %s — %d real flows, %.1f%% benign, %d epochs",
+                    i, len(entries), anchor, entry["flows"], entry["benign_pct"], n_epochs)
         try:
             selection = {"week": list(entry["benign_weeks"])}
             if release:
@@ -83,7 +98,7 @@ def run(config, dataset, traces_dir, out_dir, epochs=None, seed=None,
                 )
 
             train.run(config, prepared_dir=PREPARED_DIR / tag, out_dir=RUNS_DIR / tag,
-                      epochs=epochs, window=window, seed=seed)
+                      epochs=n_epochs, window=window, seed=seed)
 
             path = out_dir / f"{anchor}.parquet"
             synth = generate.run(
@@ -101,7 +116,7 @@ def run(config, dataset, traces_dir, out_dir, epochs=None, seed=None,
                 "tactics": synth.loc[synth["label"].ne(BENIGN), "label"].value_counts().to_dict(),
                 "span_hours": round(float(synth["ts"].max() - synth["ts"].min()) / 3600, 2),
                 "port_only_accuracy": _port_only_accuracy(synth),
-                "epochs": config.get("epochs", epochs),
+                "epochs": n_epochs,
                 "real": {k: entry[k] for k in
                          ("flows", "benign_pct", "span_hours", "port_only_accuracy")},
                 "seconds": round(time.time() - started, 1),
@@ -120,6 +135,7 @@ def run(config, dataset, traces_dir, out_dir, epochs=None, seed=None,
         "schema": real["schema"],
         "generation": "count-matched to the real trace (--rows = real flow count), "
                       "start_ts aligned to the real trace",
+        "row_budget": row_budget,
         "caveat": "One model per anchor; STAN models a single host. Synthetic traces "
                   "inherit the real ones' constructed interleaving, and the same "
                   "port_only_accuracy caveat applies.",

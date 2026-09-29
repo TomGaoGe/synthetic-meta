@@ -56,8 +56,8 @@ def _is_attack_week(canonical):
 def _load_weeks(adapter, data_root, found, selection, keep_duplicates):
     """``{week: canonical}`` over every selected release.
 
-    A week name that appears under several releases is loaded from each and
-    de-duplicated, so the same capture is never counted twice.
+    A week name that appears under several releases is loaded from each; the
+    adapter drops the repeats, so the same capture is never counted twice.
     """
     releases = selection.get("release")
     releases = set(releases if isinstance(releases, list) else [releases]) if releases else None
@@ -74,18 +74,9 @@ def _load_weeks(adapter, data_root, found, selection, keep_duplicates):
     if not sources:
         raise SystemExit(f"No weekly data under {data_root}. Run 'bash get_data.sh'.")
 
-    by_week = {}
-    for week in sorted(sources):
-        frames = [adapter.load(data_root, release=r, week=week,
-                               keep_duplicates=keep_duplicates, **rest)
-                  for r in sources[week]]
-        df = pd.concat(frames, ignore_index=True)
-        if len(frames) > 1:
-            before = len(df)
-            df = df.drop_duplicates().reset_index(drop=True)
-            logger.info("Week %s is in %d releases; dropped %d duplicate rows",
-                        week, len(frames), before - len(df))
-        by_week[week] = df
+    by_week = {week: adapter.load(data_root, release=rels, week=week,
+                                  keep_duplicates=keep_duplicates, **rest)
+               for week, rels in sorted(sources.items())}
     return by_week, sorted({r for rs in sources.values() for r in rs})
 
 
