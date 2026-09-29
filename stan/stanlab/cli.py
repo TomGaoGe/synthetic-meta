@@ -69,6 +69,9 @@ def build_parser():
     p.add_argument("--data-root", help="Override the dataset's data root")
     p.add_argument("--keep-duplicates", action="store_true",
                    help="Keep rows labelled 'Duplicate' (dropped by default)")
+    p.add_argument("--memory", action="store_true", default=None,
+                   help="Append the two derived attack-memory columns (time since the last "
+                        "attack flow, attack flows in the last hour). Default: config")
 
     # ── train ─────────────────────────────────────────────────────────────────
     p = sub.add_parser("train", help="Train the per-column models")
@@ -136,6 +139,12 @@ def build_parser():
     p.add_argument("--row-budget", type=int,
                    help="Per-trace epochs = budget / flows (capped at --epochs), so every "
                         "trace sees about the same number of training rows")
+    p.add_argument("--memory", action="store_true", default=None,
+                   help="Append the two derived attack-memory columns (time since the last "
+                        "attack flow, attack flows in the last hour). Default: config")
+    p.add_argument("--prefix", default="trace",
+                   help="Run-name prefix: runs go to build/{prepared,runs}/<prefix>-<anchor> "
+                        "(default: trace). Use a new one to keep a baseline run intact.")
     p.add_argument("--window", type=int)
     p.add_argument("--seed", type=int)
 
@@ -202,6 +211,7 @@ def _dispatch(args, config):
             overlay=_parse_selection(args.overlay) if args.overlay else None,
             anchor_mode=args.anchor_mode,
             snap=args.snap,
+            memory=args.memory,
         )
     elif args.command == "traces":
         traces.run(
@@ -228,6 +238,8 @@ def _dispatch(args, config):
             epochs=args.epochs, window=args.window, seed=args.seed,
             anchors=args.anchors, data_root=args.data_root,
             row_budget=args.row_budget,
+            memory=args.memory,
+            prefix=args.prefix,
         )
     elif args.command == "train":
         train.run(

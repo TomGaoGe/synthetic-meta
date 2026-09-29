@@ -19,6 +19,11 @@ defaults:
   support_penalty: 0.0
   arch_mode: B           # 'B' = CNN encoder + masked current row; 'A' = no encoder
   seed: 42
+  # Append two derived attack-memory columns (time since the last attack flow,
+  # attack flows in the last hour) after the label block. Off by default: it
+  # changes the feature width, so runs with and without it are not comparable
+  # checkpoints. See stanlab/encoding.py AttackMemory.
+  memory_features: false
 
 # ── Model layout ──────────────────────────────────────────────────────────────
 # The fixed core of the encoding in stanlab/encoding.py. Changing anything here

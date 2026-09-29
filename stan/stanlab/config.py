@@ -62,6 +62,9 @@ class Config:
         kwargs["dim_in"] = encoder.dim
         kwargs["discrete_columns"].append(block)
         kwargs["execute_order"].insert(self._label_position(kwargs["execute_order"]), block[0])
+        # Attack memory is derived, not predicted: no head, visible to all.
+        if encoder.memory_columns:
+            kwargs["derived_columns"] = encoder.memory_columns
         return kwargs
 
     @staticmethod

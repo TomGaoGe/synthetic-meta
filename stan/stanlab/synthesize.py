@@ -97,7 +97,8 @@ def _merge(previous, done, failed, real_entries):
 
 
 def run(config, dataset, traces_dir, out_dir, epochs=None, seed=None,
-        anchors=None, window=None, data_root=None, prefix="trace", row_budget=None):
+        anchors=None, window=None, data_root=None, prefix="trace", row_budget=None,
+        memory=None):
     import pandas as pd
 
     traces_dir, out_dir = resolve(traces_dir), resolve(out_dir)
@@ -136,6 +137,7 @@ def run(config, dataset, traces_dir, out_dir, epochs=None, seed=None,
                 overlay={"week": entry["attack_week"]},
                 anchor_mode=real.get("anchor_mode", "source"),
                 snap=real.get("snap", "day"), window=window, data_root=data_root,
+                memory=memory,
             )
             if meta["n_flows"] != entry["flows"]:
                 # The real trace and the model's training set must be the same
@@ -167,6 +169,7 @@ def run(config, dataset, traces_dir, out_dir, epochs=None, seed=None,
                 "port_only_accuracy": _port_only_accuracy(synth),
                 "epochs": n_epochs,
                 "row_budget": row_budget,
+                "memory": bool(meta.get("memory_features")),
                 "real": {k: entry[k] for k in REAL_KEYS},
                 "seconds": round(time.time() - started, 1),
             })

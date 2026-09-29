@@ -500,6 +500,71 @@ def test_persistence():
           reloaded.decode(feats, seed=0).equals(encoder.decode(feats, seed=0)))
 
 
+def test_attack_memory():
+    """Derived attack-memory columns: causal, and one computation for both paths.
+
+    They are recomputed at sample time from generated rows, so the check that
+    matters is that the sampler's incremental path reproduces what encode()
+    wrote for the same flows — the same failure class as the upstream
+    encode/decode drift.
+    """
+    print("\nattack memory")
+    from stanlab.encoding import AttackMemory, MEMORY_FEATURES
+    from stanlab.model import STANSynthesizer
+
+    flows = make_flows(400, seed=31)
+    plain = NetflowEncoder.fit(flows, anchor_ip=ANCHOR)
+    encoder = NetflowEncoder.fit(flows, anchor_ip=ANCHOR, memory=True)
+    feats, _ = encoder.encode(flows)
+    cols = encoder.memory_columns
+
+    check("memory adds exactly its columns after the label block",
+          encoder.dim == plain.dim + len(MEMORY_FEATURES)
+          and cols == list(range(BASE_DIM + encoder.n_labels, encoder.dim)), str(cols))
+    check("memory values lie in [0, 1]", bool(((feats[:, cols] >= 0) & (feats[:, cols] <= 1)).all()))
+    check("the core and label columns are unchanged by memory",
+          np.allclose(feats[:, :plain.dim], plain.encode(flows)[0]))
+    check("first flow has no history: saturated gap, zero count",
+          np.allclose(feats[0, cols], [1.0, 0.0]), str(feats[0, cols]))
+
+    # Causal: a row's memory must not see its own label (that is the target).
+    flipped = flows.copy()
+    t = 200
+    flipped.loc[t, "label"] = BENIGN if flows.loc[t, "label"] != BENIGN else "Reconnaissance"
+    ff, _ = encoder.encode(flipped)
+    check("row t's memory ignores row t's label", np.allclose(ff[t, cols], feats[t, cols]))
+    check("row t+1's memory does see it", not np.allclose(ff[t + 1, cols], feats[t + 1, cols]))
+
+    # The sampler observes (elapsed seconds, argmax of the label block); replay
+    # that on the encoded rows and it must reproduce encode()'s columns.
+    tracker, ts0 = encoder.memory_tracker(), float(flows["ts"].iloc[0])
+    replay = []
+    for i in range(len(feats)):
+        replay.append(tracker.features())
+        tracker.observe(float(flows["ts"].iloc[i]) - ts0,
+                        int(np.argmax(feats[i, encoder.col_label])) != 0)
+    check("sampler-style replay matches encode()", np.allclose(np.array(replay), feats[:, cols]))
+
+    kwargs = Config.load().model_kwargs(encoder)
+    check("memory columns get no head", not set(cols) & set(kwargs["execute_order"]))
+    stan = STANSynthesizer(dim_window=5, arch_mode="B", **kwargs)
+    first = stan.models[kwargs["execute_order"][0]]
+    check("memory is visible to the first head", bool(first.mask[-1, cols].all()))
+
+    start_ts = float(flows["ts"].iloc[0])
+    gen = stan.sample(150, gap_fn=encoder.gap_to_seconds, start_hour=(start_ts % 86400) / 3600,
+                      memory=encoder.memory_tracker(), label_columns=encoder.label_columns)
+    decoded = encoder.decode(gen, start_ts=start_ts, seed=0)
+    check("decode ignores the memory columns", len(decoded) == 150)
+    again, _ = encoder.encode(decoded)
+    check("generated memory equals memory recomputed from the generated flows",
+          np.allclose(gen[:, cols], again[:, cols], atol=1e-5),
+          f"max diff {np.abs(gen[:, cols] - again[:, cols]).max():.2e}")
+
+    check("encodings without memory keep their width", plain.memory_columns == []
+          and plain.memory_tracker() is None and plain.dim == BASE_DIM + plain.n_labels)
+
+
 if __name__ == "__main__":
     test_roundtrip()
     test_targets()
@@ -513,6 +578,7 @@ if __name__ == "__main__":
     test_heavy_tailed_columns_are_log_scaled()
     test_port_vocab()
     test_persistence()
+    test_attack_memory()
     print()
     if FAILURES:
         print(f"{len(FAILURES)} FAILED: {', '.join(FAILURES)}")

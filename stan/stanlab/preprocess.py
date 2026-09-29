@@ -24,8 +24,9 @@ logger = logging.getLogger(__name__)
 
 def run(config, dataset, out_dir, selection=None, anchor_ip=None, max_rows=None,
         window=None, data_root=None, keep_duplicates=False, overlay=None,
-        anchor_mode="source", snap="day"):
+        anchor_mode="source", snap="day", memory=None):
     selection = dict(selection or {})
+    memory = bool(config.get("memory_features", memory))
     overlay = dict(overlay) if overlay else None
     window = config.get("window", window)
     adapter = get_adapter(dataset)
@@ -61,7 +62,7 @@ def run(config, dataset, out_dir, selection=None, anchor_ip=None, max_rows=None,
         logger.info("Truncating to the first %d flows (--max-rows)", max_rows)
         canonical = canonical.iloc[:max_rows].reset_index(drop=True)
 
-    encoder = NetflowEncoder.fit(canonical, anchor_ip=anchor_ip)
+    encoder = NetflowEncoder.fit(canonical, anchor_ip=anchor_ip, memory=memory)
     feats, clipped = encoder.encode(canonical)
     targets = encoder.encode_targets(feats)
 
@@ -79,6 +80,7 @@ def run(config, dataset, out_dir, selection=None, anchor_ip=None, max_rows=None,
         "dim": encoder.dim,
         "row_width": (window + 2) * encoder.dim,
         "labels": encoder.labels,
+        "memory_features": encoder.memory_columns and list(encoder.memory["features"]),
         "n_flows": int(len(canonical)),
         "clipped": clipped,
         "anchor_ip": anchor_ip,

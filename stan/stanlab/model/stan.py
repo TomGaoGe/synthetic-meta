@@ -61,7 +61,8 @@ ARCH = {
 class STANSynthesizer:
     def __init__(self, dim_in, dim_window, discrete_columns=(), categorical_columns=None,
                  execute_order=None, learning_mode="B", arch_mode="A", run_dir=None,
-                 lr_continuous=None, lr_discrete=None, grad_clip=0.0, support_penalty=0.0):
+                 lr_continuous=None, lr_discrete=None, grad_clip=0.0, support_penalty=0.0,
+                 derived_columns=()):
         assert learning_mode in ("A", "B"), "Unknown mask type"
         assert arch_mode in ARCH, f"Unknown arch mode {arch_mode!r}"
 
@@ -105,7 +106,12 @@ class STANSynthesizer:
             dec_lr = lr_discrete
 
         self.models, self.optimizers, self.schedulers = {}, {}, {}
+        # Derived columns (attack memory) are never predicted: they are known
+        # before a row is generated, so every head sees them from the start.
+        self.derived_columns = list(derived_columns)
         p_mask = [0] * dim_in
+        for col in self.derived_columns:
+            p_mask[col] = 1
         for col in self.execute_order:
             mask_mode = None if learning_mode == "A" else list(p_mask)
             if col in self.cont_agents:
@@ -224,7 +230,8 @@ class STANSynthesizer:
         """Slide the window forward one flow, appending a fresh zero row."""
         return torch.cat((context[1:, :], torch.zeros(1, dim_in).to(device)), 0)
 
-    def _sample_rows(self, stop, gap_fn, hour_col=0, gap_col=1, start_hour=0):
+    def _sample_rows(self, stop, gap_fn, hour_col=0, gap_col=1, start_hour=0,
+                     memory=None, label_columns=None):
         """The autoregressive row loop, shared by both sampling entry points.
 
         ``stop(n_rows, elapsed)`` decides when to finish; that is the only thing
@@ -252,10 +259,20 @@ class STANSynthesizer:
         before the hour, which would stop the gap conditioning on time of day —
         a worse trade, since traffic rate is strongly diurnal. The lag is below
         the hour bucket for ~90% of flows.
+
+        ``memory`` (an ``AttackMemory``) fills the derived columns at the start
+        of each row from the flows generated so far, then observes the finished
+        row — the same computation ``NetflowEncoder.encode`` runs on real data.
+        ``label_columns`` tells it which block says whether a row is an attack.
         """
+        if memory is not None and not (self.derived_columns and label_columns):
+            raise ValueError("memory needs the model's derived_columns and label_columns.")
         context = self._new_context()
         rows, elapsed = [], 0.0
         while not stop(len(rows), elapsed):
+            if memory is not None:
+                context[-1, self.derived_columns] = torch.as_tensor(
+                    memory.features(), dtype=context.dtype, device=context.device)
             for col in self.execute_order:
                 if col == hour_col:
                     hour = int(start_hour + elapsed / 3600) % 24
@@ -265,11 +282,15 @@ class STANSynthesizer:
                 self._fill_variable_i(context, col, value)
                 if col == gap_col:
                     elapsed += gap_fn(float(value))
+            if memory is not None:
+                is_attack = int(torch.argmax(context[-1, label_columns])) != 0
+                memory.observe(elapsed, is_attack)
             rows.append(context[-1, :].clone())
             context = self._advance(context, self.dim_in)
         return torch.stack(rows).detach().cpu().numpy()
 
-    def sample(self, sample_num, gap_fn, hour_col=0, gap_col=1, start_hour=0):
+    def sample(self, sample_num, gap_fn, hour_col=0, gap_col=1, start_hour=0,
+               memory=None, label_columns=None):
         """Generate ``sample_num`` flows. Returns an ``(n, dim_in)`` array.
 
         ``gap_fn`` is required rather than optional: without it the hour would
@@ -277,9 +298,11 @@ class STANSynthesizer:
         in :meth:`_sample_rows`. Pass ``NetflowEncoder.gap_to_seconds``.
         """
         return self._sample_rows(lambda n, _: n >= sample_num, gap_fn,
-                                 hour_col=hour_col, gap_col=gap_col, start_hour=start_hour)
+                                 hour_col=hour_col, gap_col=gap_col, start_hour=start_hour,
+                                 memory=memory, label_columns=label_columns)
 
-    def time_series_sample(self, time_limit, gap_fn, hour_col=0, gap_col=1, start_hour=0):
+    def time_series_sample(self, time_limit, gap_fn, hour_col=0, gap_col=1, start_hour=0,
+                           memory=None, label_columns=None):
         """Generate flows until ``time_limit`` seconds of traffic have elapsed.
 
         ``gap_fn`` converts one normalized inter-arrival value back to seconds —
@@ -288,7 +311,8 @@ class STANSynthesizer:
         cannot be accumulated with a multiplication.
         """
         return self._sample_rows(lambda _, elapsed: elapsed >= time_limit, gap_fn,
-                                 hour_col=hour_col, gap_col=gap_col, start_hour=start_hour)
+                                 hour_col=hour_col, gap_col=gap_col, start_hour=start_hour,
+                                 memory=memory, label_columns=label_columns)
 
     # ── Checkpoints ───────────────────────────────────────────────────────────
 

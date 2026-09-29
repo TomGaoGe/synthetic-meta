@@ -27,6 +27,8 @@ per dataset**, so the total width is ``BASE_DIM + len(labels)``:
     [11-12]  direction one-hot [outbound, inbound]
     [13-15]  protocol one-hot [tcp, udp, other]
     [16-...] class label one-hot, fitted (index 0 is always BENIGN)
+    [...]    optional attack memory, 2 columns after the label block (see
+             ``AttackMemory``); present only when fitted with ``memory=True``
 
 "Local" means the anchor host; "remote" is the other end. Which of src/dst is
 which is recorded by the direction one-hot, so the pair round-trips exactly.
@@ -42,6 +44,7 @@ one-hot; a handful of tactics are neither.
 import ipaddress
 import json
 import logging
+from collections import deque
 
 import numpy as np
 import pandas as pd
@@ -70,6 +73,11 @@ COL_PROTO = slice(13, 16)
 COL_LABEL_START = 16  # the fitted label one-hot begins here and runs to the end
 
 PROTOS = ("tcp", "udp", "other")
+
+#: Attack memory: derived context columns, never predicted. See AttackMemory.
+MEMORY_FEATURES = ("since_attack", "attacks_last_hour")
+MEMORY_HORIZON = 3600.0      # seconds counted by attacks_last_hour
+MEMORY_SINCE_CAP = 86400.0   # since_attack saturates at one day
 
 #: Canonical label for a flow that fell inside no attack window. Pinned to
 #: index 0 of every fitted vocabulary so "not an attack" means the same thing
@@ -132,6 +140,62 @@ def build_port_vocab(ports):
         vocab.setdefault(cls, {})
         vocab[cls][port] = vocab[cls].get(port, 0) + 1
     return vocab
+
+
+class AttackMemory:
+    """Running summary of the attack flows *before* the current one.
+
+    Two values, both normalized to [0, 1]:
+
+    * ``since_attack`` — log seconds from the most recent attack flow to the
+      previous flow, saturating at ``since_cap`` (and at the cap before any
+      attack has been seen);
+    * ``attacks_last_hour`` — log count of attack flows in the ``horizon``
+      seconds up to the previous flow.
+
+    Why: STAN's context is the last ``window`` flows. In a trace where a DNS
+    loop fills the gaps, the previous attack burst ended a median 45 flows
+    before the next one starts, so a 5-row window only ever sees DNS and burst
+    onset is memoryless — the ~20-minute attack cycle comes back as 38-54
+    minutes. These two numbers carry that history in constant width.
+
+    They are *derived*, like hour-of-day: computed from the real flows at encode
+    time and from the generated flows at sample time, by this one class, so the
+    two paths cannot drift. Row t only ever sees rows < t — its own label is
+    what the model is predicting.
+    """
+
+    def __init__(self, since_cap=MEMORY_SINCE_CAP, count_cap=1.0, horizon=MEMORY_HORIZON):
+        self.since_cap = float(since_cap)
+        self.count_cap = max(float(count_cap), 1.0)
+        self.horizon = float(horizon)
+        self.now = None
+        self.last_attack = None
+        self.recent = deque()
+
+    def raw(self):
+        """``(seconds since the last attack, attacks in the horizon)``."""
+        if self.now is None or self.last_attack is None:
+            since = self.since_cap
+        else:
+            since = min(max(self.now - self.last_attack, 0.0), self.since_cap)
+        return since, len(self.recent)
+
+    def features(self):
+        since, count = self.raw()
+        return np.array([
+            np.log1p(since) / np.log1p(self.since_cap),
+            min(np.log1p(count) / np.log1p(self.count_cap), 1.0),
+        ])
+
+    def observe(self, ts, is_attack):
+        """Advance past one flow."""
+        self.now = float(ts)
+        if is_attack:
+            self.last_attack = self.now
+            self.recent.append(self.now)
+        while self.recent and self.recent[0] <= self.now - self.horizon:
+            self.recent.popleft()
 
 
 def normalize_label(value):
@@ -204,6 +268,9 @@ class NetflowEncoder:
         # into a single indistinguishable target.
         self.log_dur_max = np.log1p(self.dur_max)
         self.labels = list(stats["labels"])
+        # Absent in encodings written before attack memory existed, which keeps
+        # every earlier run loadable with its original layout.
+        self.memory = stats.get("memory")
         # JSON keys are strings; restore int keys.
         self.port_vocab = {
             int(k): {int(p): c for p, c in v.items()}
@@ -220,8 +287,25 @@ class NetflowEncoder:
         return len(self.labels)
 
     @property
+    def n_memory(self):
+        return len(MEMORY_FEATURES) if self.memory else 0
+
+    @property
     def dim(self):
-        return BASE_DIM + self.n_labels
+        return BASE_DIM + self.n_labels + self.n_memory
+
+    @property
+    def memory_columns(self):
+        """Column indices of the derived attack-memory block (empty when off)."""
+        start = COL_LABEL_START + self.n_labels
+        return list(range(start, start + self.n_memory))
+
+    def memory_tracker(self):
+        """A fresh :class:`AttackMemory` with this encoder's caps, or None."""
+        if not self.memory:
+            return None
+        return AttackMemory(self.memory["since_cap"], self.memory["count_cap"],
+                            self.memory["horizon"])
 
     @property
     def label_columns(self):
@@ -250,8 +334,11 @@ class NetflowEncoder:
     # ── fit / persist ─────────────────────────────────────────────────────────
 
     @classmethod
-    def fit(cls, canonical, anchor_ip=None, quantile=0.999):
+    def fit(cls, canonical, anchor_ip=None, quantile=0.999, memory=False):
         """Derive normalization constants from real data.
+
+        ``memory=True`` appends the two derived attack-memory columns (see
+        :class:`AttackMemory`); their count cap is fitted like every other.
 
         Uses a high quantile rather than the maximum so a single outlier flow
         cannot compress every other value toward zero. Anything above it is
@@ -288,6 +375,20 @@ class NetflowEncoder:
                 ])
             ),
         }
+        if memory:
+            tracker = AttackMemory()
+            counts = []
+            attack = pd.Series(canonical.get("label", pd.Series(dtype=object))).map(
+                normalize_label).ne(BENIGN).to_numpy()
+            for t, a in zip(ts.to_numpy(), attack):
+                counts.append(tracker.raw()[1])
+                tracker.observe(t, a)
+            stats["memory"] = {
+                "features": list(MEMORY_FEATURES),
+                "since_cap": MEMORY_SINCE_CAP,
+                "count_cap": cap(pd.Series(counts, dtype=float), 1.0),
+                "horizon": MEMORY_HORIZON,
+            }
         logger.info(
             "Fitted encoder on %d rows: anchor_ip=%s gap_max=%.3f logb_max=%.3f "
             "logp_max=%.3f dur_max=%.3f",
@@ -377,7 +478,15 @@ class NetflowEncoder:
 
         if n:
             labels = canonical["label"] if "label" in canonical else pd.Series([BENIGN] * n)
-            feats[np.arange(n), COL_LABEL_START + self.label_indices(labels)] = 1.0
+            label_idx = self.label_indices(labels)
+            feats[np.arange(n), COL_LABEL_START + label_idx] = 1.0
+
+            tracker = self.memory_tracker()
+            if tracker is not None:
+                cols = self.memory_columns
+                for i, t in enumerate(ts.to_numpy()):
+                    feats[i, cols] = tracker.features()
+                    tracker.observe(t, label_idx[i] != 0)
 
         total_clipped = sum(clipped.values())
         if total_clipped:

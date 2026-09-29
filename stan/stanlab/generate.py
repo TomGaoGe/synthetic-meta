@@ -58,14 +58,22 @@ def run(config, run_dir, out_path, rows=None, duration=None, checkpoint="latest"
     # step behind the decoded timestamps for most of every hour.
     start_hour = (float(base_ts) % 86400.0) / 3600.0
 
+    # A run fitted with attack memory recomputes it from its own output.
+    tracker = encoder.memory_tracker()
+    memory = ({"memory": tracker, "label_columns": encoder.label_columns}
+              if tracker is not None else {})
+    if tracker is not None:
+        logger.info("Attack memory on: columns %s", encoder.memory_columns)
+
     with torch.no_grad():
         if duration is not None:
             logger.info("Sampling %.0f seconds of traffic from hour %.2f", duration, start_hour)
             feats = stan.time_series_sample(duration, gap_fn=encoder.gap_to_seconds,
-                                            start_hour=start_hour)
+                                            start_hour=start_hour, **memory)
         else:
             logger.info("Sampling %d flows from hour %.2f", rows, start_hour)
-            feats = stan.sample(rows, gap_fn=encoder.gap_to_seconds, start_hour=start_hour)
+            feats = stan.sample(rows, gap_fn=encoder.gap_to_seconds, start_hour=start_hour,
+                                **memory)
     logger.info("Sampled %d flows", len(feats))
 
     canonical = encoder.decode(feats, start_ts=start_ts, seed=seed)
