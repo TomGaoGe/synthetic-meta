@@ -94,7 +94,13 @@ def _port_only_accuracy(trace):
     return round(float((trace["dst_port"].map(rule) == y).mean()), 4)
 
 
-def _candidates(by_week, anchor_mode):
+def _bursts(ts, gap):
+    """Attack episodes in ``ts``: runs of flows no more than ``gap`` s apart."""
+    ts = ts.sort_values()
+    return int((ts.diff() > gap).sum()) + 1 if len(ts) else 0
+
+
+def _candidates(by_week, anchor_mode, burst_gap=600.0):
     """Per (host, attack week), what an interleaved trace would contain."""
     benign_weeks = sorted(w for w, df in by_week.items() if not _is_attack_week(df))
     attack_weeks = sorted(w for w, df in by_week.items() if _is_attack_week(df))
@@ -110,6 +116,8 @@ def _candidates(by_week, anchor_mode):
     rows = []
     for week in attack_weeks:
         counts = by_week[week]["src_ip"].value_counts()
+        attack = by_week[week][by_week[week]["label"].ne(BENIGN)]
+        bursts = attack.groupby("src_ip")["ts"].agg(_bursts, gap=burst_gap)
         for host, n_attack in counts.items():
             n_benign = int(benign_n.get(host, 0))
             if not n_benign:
@@ -119,12 +127,19 @@ def _candidates(by_week, anchor_mode):
                 "anchor_ip": host, "attack_week": week, "benign_weeks": benign_weeks,
                 "attack_flows": int(n_attack), "benign_flows": n_benign,
                 "total_flows": total, "benign_pct": round(100 * n_benign / total, 1),
+                "attack_bursts": int(bursts.get(host, 0)),
             })
     return pd.DataFrame(rows), benign_weeks, attack_weeks
 
 
-def _pick(candidates, min_flows, min_benign_pct):
+def _pick(candidates, min_flows, min_benign_pct, min_bursts=0):
     """One attack week per host: the most balanced that still has enough data.
+
+    A week must also hold at least ``min_bursts`` separate attack episodes.
+    Some hosts' entire attack is one burst -- 8,309 flows in under two
+    minutes -- and a per-host sequence model sees a single transition into
+    it; STAN then generates one class only. Filtering per week, before the
+    balance pick, lets such a host still qualify through another week.
 
     Attack volume varies ~7x across weeks for the same host, so the week is a
     real knob on class balance — picking the largest week would bury the benign
@@ -132,7 +147,8 @@ def _pick(candidates, min_flows, min_benign_pct):
     with a DNS loop has ~44k benign flows, and the most benign-heavy pick would
     be its smallest attack week.
     """
-    ok = candidates[candidates.total_flows >= min_flows]
+    ok = candidates[(candidates.total_flows >= min_flows)
+                    & (candidates.attack_bursts >= min_bursts)]
     if ok.empty:
         return ok
     ok = ok.assign(_imbalance=(ok.benign_pct - 50).abs())
@@ -143,7 +159,7 @@ def _pick(candidates, min_flows, min_benign_pct):
 
 def run(config, dataset, out_dir, selection=None, data_root=None, anchors=None,
         anchor_mode="source", snap="day", min_flows=500, min_benign_pct=10.0,
-        keep_duplicates=False):
+        keep_duplicates=False, min_bursts=20, burst_gap=600.0):
     selection = dict(selection or {})
     adapter = get_adapter(dataset)
     ds_config = config.dataset_config(dataset)
@@ -160,13 +176,26 @@ def run(config, dataset, out_dir, selection=None, data_root=None, anchors=None,
             logger.info("  %s is %.4f%% attack; off-class rows kept as recorded",
                         week, 100 * share)
 
-    candidates, benign_weeks, attack_weeks = _candidates(by_week, anchor_mode)
+    candidates, benign_weeks, attack_weeks = _candidates(by_week, anchor_mode, burst_gap)
     logger.info("benign weeks: %s", ", ".join(benign_weeks))
     logger.info("attack weeks: %s", ", ".join(attack_weeks))
 
-    chosen = _pick(candidates, min_flows, min_benign_pct)
+    chosen = _pick(candidates, min_flows, min_benign_pct, min_bursts)
     if anchors:
         chosen = chosen[chosen.anchor_ip.isin(anchors)]
+
+    # Hosts that clear the size and balance bars but whose every attack week is
+    # too few episodes -- reported, so they do not just silently vanish.
+    sized = _pick(candidates, min_flows, min_benign_pct)
+    excluded = []
+    for row in sized[~sized.anchor_ip.isin(chosen.anchor_ip)].to_dict("records"):
+        if anchors and row["anchor_ip"] not in anchors:
+            continue
+        most = int(candidates.loc[candidates.anchor_ip == row["anchor_ip"], "attack_bursts"].max())
+        excluded.append({"anchor_ip": row["anchor_ip"], "max_attack_bursts": most,
+                         "reason": f"no attack week with >= {min_bursts} bursts"})
+        logger.info("  skipping %-14s at most %d attack burst(s) in any week (< %d)",
+                    row["anchor_ip"], most, min_bursts)
     if chosen.empty:
         raise SystemExit(
             f"No host has both classes with >={min_flows} flows and "
@@ -213,6 +242,8 @@ def run(config, dataset, out_dir, selection=None, data_root=None, anchors=None,
         "week_attack_share": week_attack_share,
         "anchor_mode": anchor_mode,
         "snap": snap,
+        "min_bursts": min_bursts,
+        "burst_gap_seconds": burst_gap,
         "benign_weeks": benign_weeks,
         "attack_weeks": attack_weeks,
         "schema": "canonical flow frame (see stanlab.encoding.CANONICAL_COLUMNS); "
@@ -224,6 +255,7 @@ def run(config, dataset, out_dir, selection=None, data_root=None, anchors=None,
                   "port_only_accuracy is what a dst_port lookup table "
                   "scores per flow -- treat it as the baseline any classifier must beat.",
         "traces": entries,
+        "excluded": excluded,
     }
     (out_dir / MANIFEST).write_text(json.dumps(manifest, indent=2, default=str))
     logger.info("Wrote %d trace(s) + %s -> %s", len(entries), MANIFEST, out_dir)

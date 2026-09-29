@@ -117,6 +117,10 @@ def build_parser():
                    help="Skip hosts whose trace would be smaller than this (default: 500)")
     p.add_argument("--min-benign-pct", type=float, default=10.0,
                    help="Skip hosts below this benign share (default: 10)")
+    p.add_argument("--min-bursts", type=int, default=20,
+                   help="Skip attack weeks with fewer separate attack episodes (default: 20)")
+    p.add_argument("--burst-gap", type=float, default=600.0,
+                   help="Seconds of silence that end an attack episode (default: 600)")
     p.add_argument("--keep-duplicates", action="store_true")
 
     # ── synth-traces ──────────────────────────────────────────────────────────
@@ -212,6 +216,8 @@ def _dispatch(args, config):
             min_flows=args.min_flows,
             min_benign_pct=args.min_benign_pct,
             keep_duplicates=args.keep_duplicates,
+            min_bursts=args.min_bursts,
+            burst_gap=args.burst_gap,
         )
     elif args.command == "synth-traces":
         synthesize.run(
