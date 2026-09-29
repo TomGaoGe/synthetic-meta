@@ -100,6 +100,42 @@ def _bursts(ts, gap):
     return int((ts.diff() > gap).sum()) + 1 if len(ts) else 0
 
 
+def _contiguous_runs(weeks):
+    """Group ``'YYYY-MM-DD - YYYY-MM-DD'`` week names into back-to-back runs.
+
+    Two weeks are contiguous when one ends on the day the next starts.
+    """
+    runs = []
+    for week in sorted(weeks):
+        start = week.split(" - ")[0]
+        if runs and runs[-1][-1].split(" - ")[1] == start:
+            runs[-1].append(week)
+        else:
+            runs.append([week])
+    return runs
+
+
+def _benign_run_per_host(by_week, benign_weeks):
+    """Per host, the contiguous benign run holding most of its benign flows.
+
+    Benign weeks are not back to back: with Fall24-2 there are two runs, Oct
+    27-Nov 10 and Nov 24-Dec 15, with attack weeks in between. Pooling both
+    put a ~480-hour hole with no traffic at all inside every DNS-loop trace;
+    a sequence model reads that as one enormous inter-arrival it cannot
+    reproduce, and every timing comparison on the trace inherits it. One run
+    per host keeps the benign timeline a stretch that was actually captured.
+
+    Returns ``{host: (run_weeks, n_flows)}``.
+    """
+    best = {}
+    for run in _contiguous_runs(benign_weeks):
+        counts = pd.concat([by_week[w]["src_ip"] for w in run]).value_counts()
+        for host, n in counts.items():
+            if n > best.get(host, ((), 0))[1]:
+                best[host] = (run, int(n))
+    return best
+
+
 def _candidates(by_week, anchor_mode, burst_gap=600.0):
     """Per (host, attack week), what an interleaved trace would contain."""
     benign_weeks = sorted(w for w, df in by_week.items() if not _is_attack_week(df))
@@ -110,8 +146,12 @@ def _candidates(by_week, anchor_mode, burst_gap=600.0):
             f"attack={attack_weeks}. Download more of the release."
         )
 
-    benign = pd.concat([by_week[w] for w in benign_weeks], ignore_index=True)
-    benign_n = benign["src_ip"].value_counts()
+    runs = _contiguous_runs(benign_weeks)
+    if len(runs) > 1:
+        logger.info("Benign weeks form %d contiguous runs; each host uses the run "
+                    "holding most of its benign flows: %s", len(runs),
+                    " | ".join(f"{r[0][:10]}..{r[-1][-10:]}" for r in runs))
+    benign_run = _benign_run_per_host(by_week, benign_weeks)
 
     rows = []
     for week in attack_weeks:
@@ -119,12 +159,12 @@ def _candidates(by_week, anchor_mode, burst_gap=600.0):
         attack = by_week[week][by_week[week]["label"].ne(BENIGN)]
         bursts = attack.groupby("src_ip")["ts"].agg(_bursts, gap=burst_gap)
         for host, n_attack in counts.items():
-            n_benign = int(benign_n.get(host, 0))
-            if not n_benign:
+            if host not in benign_run:
                 continue
+            host_weeks, n_benign = benign_run[host]
             total = n_benign + int(n_attack)
             rows.append({
-                "anchor_ip": host, "attack_week": week, "benign_weeks": benign_weeks,
+                "anchor_ip": host, "attack_week": week, "benign_weeks": list(host_weeks),
                 "attack_flows": int(n_attack), "benign_flows": n_benign,
                 "total_flows": total, "benign_pct": round(100 * n_benign / total, 1),
                 "attack_bursts": int(bursts.get(host, 0)),
@@ -203,13 +243,13 @@ def run(config, dataset, out_dir, selection=None, data_root=None, anchors=None,
         )
     logger.info("Building %d trace(s)", len(chosen))
 
-    benign_all = pd.concat([by_week[w] for w in benign_weeks], ignore_index=True)
-    benign_all = benign_all.sort_values("ts", kind="stable").reset_index(drop=True)
 
     entries = []
     for row in chosen.to_dict("records"):
         anchor = row["anchor_ip"]
-        primary = filter_anchor(benign_all, anchor, mode=anchor_mode)
+        benign_host = pd.concat([by_week[w] for w in row["benign_weeks"]], ignore_index=True)
+        benign_host = benign_host.sort_values("ts", kind="stable").reset_index(drop=True)
+        primary = filter_anchor(benign_host, anchor, mode=anchor_mode)
         secondary = filter_anchor(by_week[row["attack_week"]], anchor, mode=anchor_mode)
         trace, report = align_onto(primary, secondary, snap=snap)
 
