@@ -480,11 +480,9 @@ weeks in alongside the benign ones.
 
 ### Synthetic twins of the traces
 
-> The table below was produced against the six ZeekData24-only traces, before
-> Fall24-2 was added. It has not been regenerated for the current 13.
-
 ```bash
-make synth-traces            # or: python -m stanlab synth-traces --epochs 200
+make synth-traces EPOCHS=200 ROW_BUDGET=350000
+# or: python -m stanlab synth-traces --epochs 200 --row-budget 350000
 ```
 
 Trains one model per anchor and writes a synthetic counterpart of each real
@@ -498,40 +496,70 @@ Generation is count-matched on purpose. `--rows` makes flow count an input, and
 asking for more flows than the model saw forces a proportionally longer invented
 timeline (see below).
 
-| anchor | flows | benign real → synth | span h real → synth | port-only real → synth |
-|---|---|---|---|---|
-| `143.88.11.10` | 572 | 49.7% → 35.7% | 132 → 115 | 97.0% → 93.4% |
-| `143.88.10.12` | 1138 | 23.8% → 15.2% | 133 → 62 | 93.2% → 93.3% |
-| `143.88.6.11` | 1612 | 19.9% → 34.1% | 133 → 153 | 97.6% → 95.2% |
-| `143.88.12.12` | 1463 | 18.0% → 4.4% | 134 → 49 | 97.3% → 98.2% |
-| `143.88.9.12` | 1540 | 16.6% → **0.5%** | 135 → **2.3** | 99.0% → 99.6% |
-| `143.88.1.18` | 1769 | 14.9% → 6.3% | 133 → 99 | 97.6% → 97.9% |
+**Training is budgeted, not flat.** Traces run from 1.1k to 112k flows, so a
+flat epoch count would spend 100x more on the largest. `--row-budget` sets each
+trace's epochs to budget / flows, capped at `--epochs`: with the values above,
+the small traces train 181-200 epochs and the large ones 3-8, so every model
+sees about 350k training rows. The whole run took ~6.5 h on an M3 laptop.
 
-**What transfers.** Tactic coverage is complete — every synthetic trace contains
-every tactic its real counterpart has, including Exfiltration on `143.88.1.18`
-at 5/5. `port_only_accuracy` tracks closely on both sides, so the port-to-label
-relationship survives. Benign share correlates +0.70 with the real one.
+Grouped by what decides the outcome — whether the trace has long single-class
+runs, and how often it switches between benign and attack:
 
-**What does not.** Benign share is off by 12.5 points on average and always low
-except `143.88.6.11`. `143.88.9.12` fails outright: 0.5% benign against 16.6%,
-and 2.3 hours of timeline against 134.5 — a 58x compression. **Treat that trace
-as unusable.**
+| anchor | flows | epochs | switches | benign real → synth | span h real → synth | port-only real → synth |
+|---|---|---|---|---|---|---|
+| *DNS loop, few switches* | | | | | | |
+| `143.88.11.11` | 66335 | 5 | 8 | 87.5% → **100%** | 953 → 518 | 99.98% → 99.99% |
+| `143.88.10.10` | 44582 | 8 | 10 | 99.6% → **100%** | 952 → 501 | 99.6% → 99.99% |
+| `143.88.3.12` | 111578 | 3 | 12 | 39.4% → **0%** | 952 → **14** | 99.99% → 99.96% |
+| `143.88.5.11` | 45300 | 8 | 34 | 98.6% → 99.9% | 953 → 346 | 99.5% → 99.9% |
+| `143.88.5.14` | 78689 | 4 | 40 | 56.2% → **100%** | 951 → 637 | 99.6% → 99.98% |
+| *DNS loop, many switches* | | | | | | |
+| `143.88.8.12` | 68677 | 5 | 1352 | 64.6% → 66.8% | 952 → 552 | 99.9% → 99.6% |
+| `143.88.9.12` | 69019 | 5 | 1352 | 64.1% → 65.8% | 951 → 388 | 99.9% → 99.7% |
+| `143.88.7.11` | 87715 | 4 | 1426 | 50.3% → 66.9% | 951 → 600 | 99.9% → 99.7% |
+| *No loop (small)* | | | | | | |
+| `143.88.11.10` | 1937 | 181 | 360 | 48.0% → 40.1% | 949 → 458 | 94.6% → 95.2% |
+| `143.88.1.18` | 1769 | 198 | 42 | 14.9% → 7.3% | 133 → 119 | 97.6% → 97.9% |
+| `143.88.6.11` | 1612 | 200 | 26 | 19.9% → 34.1% | 132 → 153 | 97.6% → 95.2% |
+| `143.88.12.12` | 1463 | 200 | 20 | 18.0% → 4.4% | 134 → 49 | 97.3% → 98.2% |
+| `143.88.10.12` | 1138 | 200 | 20 | 23.8% → 15.2% | 133 → 62 | 93.2% → 93.3% |
 
-The two failures are one failure. Benign flows are what carry the long gaps —
-the anchor's benign traffic is sparse background chatter spread over days, while
-attack traffic is packed into bursts — so a model that under-produces benign
-flows also loses the gaps that stretch the timeline:
+"switches" counts benign<->attack transitions in the real trace.
 
-```
-143.88.9.12   real   256 benign flows   gap p99 = 9343s   span 134.5h
-              synth    8 benign flows   gap p99 =    1s   span   2.3h
-```
+**The five low-switch large traces collapse to one class. Treat
+`143.88.11.11`, `143.88.3.12`, `143.88.5.14`, `143.88.10.10` and `143.88.5.11`
+as unusable.** Each is a long DNS-loop benign
+run with the attack week shifted in as one block, so the real trace changes
+class only 8-40 times in 45k-112k flows. STAN conditions each flow on the five
+before it; inside a run that long, the model almost never sees a window that
+leads out of the current class, and once generation is in one class it stays
+there. `143.88.3.12` goes the other way from the rest — all attack — and loses
+the gaps with the benign flows: gap p99 11 s against a real 119 s, 14 hours of
+timeline against 952. `143.88.10.10` (0.4% attack) and `143.88.5.11` (1.4%)
+lose almost all their attack flows the same way; with a minority that small the
+benign share barely moves, which is why the column understates the failure.
 
-Across the six anchors, synthetic benign share and span ratio correlate
-**+0.83**. Fixing the benign under-production would largely fix the timelines,
-which points at the same boundary problem described next: benign flows sit in
-the long-gap tail, and that is exactly the region the unbounded mixture handles
-worst.
+**The same loop is harmless when the trace switches often.** `143.88.8.12`,
+`143.88.9.12` and `143.88.7.11` have the same ~44k-flow DNS loop but ~1,400
+switches, and land within 2-17 points of the real benign share. The switch
+count alone is not the rule — the small traces switch 20-42 times and never
+collapse — it is few switches *combined with* long single-class runs.
+
+**What transfers**, across the nine that do not collapse: benign share
+correlates +0.92 with the real one (mean error 9.0 points), every synthetic
+trace carries every tactic its real one has, and `port_only_accuracy` tracks
+within ~2 points. The one tactic dropped anywhere is `Command and Control` on
+the collapsed `143.88.5.14` (3 real flows), outside those nine.
+
+**What does not.** Synthetic timelines are shorter on 12 of 13 anchors: the
+large traces keep 36-67% of their 950-hour span (`143.88.3.12` aside). This is
+the pacing defect below, not something the class mix explains — the +0.83
+correlation between benign share and span that the first six traces showed is
+gone (+0.07 across all 13).
+
+The four small ZeekData24-only traces reproduce the earlier run's benign shares
+exactly (`143.88.1.18` within one point), so the multi-release loader did not
+change what STAN learns from them.
 
 ---
 
