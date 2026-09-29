@@ -509,6 +509,12 @@ trace's epochs to budget / flows, capped at `--epochs`: with the values above,
 the small traces train 181-200 epochs and the large ones 3-8, so every model
 sees about 350k training rows. The whole run took ~6.5 h on an M3 laptop.
 
+**Runs merge into the twins manifest.** `--anchor 143.88.5.14` retrains one host
+and keeps every other twin. A kept twin whose real trace changed since it was
+trained is flagged `"stale": true` (and logged); one whose anchor has left the
+real manifest — e.g. excluded by `--min-bursts` — moves to `dropped`. Files are
+never deleted.
+
 Grouped by what decides the outcome — whether the trace has long single-class
 runs, and how often it switches between benign and attack:
 
