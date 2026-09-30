@@ -416,8 +416,15 @@ as recorded. A week present in both releases is read from each and de-duplicated
 
 **The attack week is a knob on class balance.** Attack volume for the same host
 varies ~7x across weeks, so `traces` picks, per host, the week whose mix is
-closest to 50/50 that still clears `--min-flows`. The benign side pools every
-benign week.
+closest to 50/50 that still clears `--min-flows`.
+
+**The benign side is one contiguous run of weeks.** The benign weeks form two
+back-to-back runs — Oct 27 – Nov 10 and Nov 24 – Dec 15 — with attack weeks
+between them. Each host takes the run holding most of its benign flows. Pooling
+both, as an earlier version did, left a ~480-hour stretch with no traffic at all
+inside every DNS-loop trace; a sequence model reads that as one inter-arrival it
+cannot reproduce, and it was most of what looked like timeline compression in
+the twins. No gap in any trace now exceeds 27 hours.
 
 **An attack week must hold at least 20 separate attack episodes**
 (`--min-bursts`; an episode ends after `--burst-gap` = 600 s of silence). Some
@@ -427,29 +434,29 @@ transition into it; STAN then generates one class only (see the twins below).
 The filter runs per week, before the balance pick, so a host can still qualify
 through another week. Hosts it drops are listed under `excluded` in the manifest.
 
-| anchor | attack week | flows | benign | benign that is DNS | attack bursts | tactics | switches | port-only acc |
-|---|---|---|---|---|---|---|---|---|
-| `143.88.7.11` | 2024-03-17 | 87715 | 50.3% | 99.2% | 394 | 4 | 1426 | 99.9% |
-| `143.88.9.12` | 2024-03-17 | 69019 | 64.1% | 99.3% | 385 | 4 | 1352 | 99.9% |
-| `143.88.8.12` | 2024-03-17 | 68677 | 64.6% | 99.0% | 390 | 4 | 1352 | 99.9% |
-| `143.88.5.14` | 2024-02-25 | 63471 | 69.6% | 99.2% | 217 | 5 | 776 | 99.9% |
-| `143.88.11.10` | 2024-03-17 | 1937 | 48.0% | 11.3% | 268 | 2 | 360 | 94.6% |
-| `143.88.10.12` | 2024-03-03 | 1138 | 23.8% | 1.1% | 23 | 1 | 20 | 93.2% |
-| `143.88.6.11` | 2024-03-03 | 1612 | 19.9% | 1.2% | 60 | 4 | 26 | 97.6% |
-| `143.88.12.12` | 2024-03-03 | 1463 | 18.0% | 0.8% | 57 | 4 | 20 | 97.3% |
-| `143.88.1.18` | 2024-03-24 | 1769 | 14.9% | 1.1% | 80 | 5 | 42 | 97.6% |
+| anchor | benign weeks | attack week | flows | benign | benign that is DNS | attack bursts | tactics | switches | span h | port-only acc |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `143.88.7.11` | 2024-11-24 – 12-15 | 2024-03-17 | 87442 | 50.1% | 99.8% | 394 | 4 | 1426 | 336 | 100.0% |
+| `143.88.9.12` | 2024-11-24 – 12-15 | 2024-03-17 | 68763 | 63.9% | 99.8% | 385 | 4 | 1352 | 336 | 100.0% |
+| `143.88.8.12` | 2024-11-24 – 12-15 | 2024-03-17 | 68314 | 64.4% | 99.8% | 390 | 4 | 1354 | 336 | 100.0% |
+| `143.88.5.14` | 2024-11-24 – 12-15 | 2024-02-25 | 63208 | 69.5% | 99.8% | 217 | 5 | 775 | 363 | 100.0% |
+| `143.88.11.10` | 2024-11-24 – 12-15 | 2024-02-25 | 1197 | 53.9% | 13.6% | 152 | 2 | 192 | 334 | 92.7% |
+| `143.88.10.12` | 2024-10-27 – 11-10 | 2024-03-03 | 1138 | 23.8% | 1.1% | 23 | 1 | 20 | 133 | 93.2% |
+| `143.88.6.11` | 2024-10-27 – 11-10 | 2024-03-03 | 1612 | 19.9% | 1.2% | 60 | 4 | 26 | 132 | 97.6% |
+| `143.88.12.12` | 2024-10-27 – 11-10 | 2024-03-03 | 1463 | 18.0% | 0.8% | 57 | 4 | 20 | 134 | 97.3% |
+| `143.88.1.18` | 2024-10-27 – 11-10 | 2024-03-24 | 1769 | 14.9% | 1.1% | 80 | 5 | 42 | 133 | 97.6% |
 
 Excluded, at most this many bursts in any attack week: `143.88.11.11` (9),
 `143.88.3.12` (3), `143.88.5.11` (3), `143.88.10.10` (1).
 
-**The large traces are large because of a DNS loop.** In Fall24-2's benign weeks
-every host queries its own gateway about every 28 s (~3,100 flows/day);
-`143.88.11.11` does the same against `143.88.255.10` in the Oct/Nov weeks. That
-is ~99% of the benign side of every trace above 60k flows. It is kept as real
-benign behaviour — a strictly periodic process is a direct test of whether a
-sequence model learns pacing — but it makes benign-vs-attack trivially
-separable, and outside it no attacker host has more than ~800 benign flows.
-The last four traces predate Fall24-2 and are unchanged by it.
+**The large traces are large because of a DNS loop.** In the Nov 24 – Dec 15
+weeks every host queries its own gateway about every 30 s (~3,100 flows/day).
+That is ~99.8% of the benign side of every trace above 60k flows. It is kept as
+real benign behaviour — a strictly periodic process is a direct test of whether
+a sequence model learns pacing — but it makes benign-vs-attack trivially
+separable (port-only 100%), and outside it no attacker host has more than ~800
+benign flows. The last four traces come from ZeekData24 alone and are unchanged
+by Fall24-2.
 
 "switches" is how often the trace alternates benign<->attack; a trace that
 merely concatenated the two captures would show 1.
@@ -515,68 +522,78 @@ trained is flagged `"stale": true` (and logged); one whose anchor has left the
 real manifest — e.g. excluded by `--min-bursts` — moves to `dropped`. Files are
 never deleted.
 
-Grouped by what decides the outcome — whether the trace has long single-class
-runs, and how often it switches between benign and attack:
+| anchor | flows | epochs | benign real → synth | switches real → synth | burst gap median (min) real → synth | flows/burst real → synth | span h real → synth | tactics real → synth |
+|---|---|---|---|---|---|---|---|---|
+| `143.88.7.11` | 87442 | 4 | 50.1% → **87.8%** | 1426 → 1513 | 19.8 → 44.2 | 7 → 1 | 336 → 628 | 4 → 4 |
+| `143.88.9.12` | 68763 | 5 | 63.9% → **36.2%** | 1352 → 947 | 20.9 → 38.6 | 7 → 2 | 336 → 270 | 4 → 4 |
+| `143.88.8.12` | 68314 | 5 | 64.4% → 51.1% | 1354 → 1309 | 19.6 → 41.1 | 7 → 5 | 336 → 435 | 4 → 4 |
+| `143.88.5.14` | 63208 | 6 | 69.5% → 66.8% | 775 → 939 | 20.1 → 43.5 | 7 → 1 | 363 → 342 | 5 → 4 |
+| `143.88.11.10` | 1197 | 200 | 53.9% → 47.6% | 192 → 236 | 32.2 → 27.6 | 5 → 2 | 334 → 323 | 2 → 2 |
+| `143.88.10.12` | 1138 | 200 | 23.8% → 15.2% | 20 → 27 | 53.9 → 57.0 | 36 → 35 | 133 → 62 | 1 → 1 |
+| `143.88.6.11` | 1612 | 200 | 19.9% → 34.1% | 26 → 65 | 18.5 → 28.5 | 6.5 → 9 | 132 → 153 | 4 → 4 |
+| `143.88.12.12` | 1463 | 200 | 18.0% → 4.4% | 20 → 27 | 19.6 → 19.6 | 9 → 7.5 | 134 → 49 | 4 → 4 |
+| `143.88.1.18` | 1769 | 198 | 14.9% → 7.3% | 42 → 46 | 21.0 → 29.3 | 7 → 3 | 133 → 119 | 5 → 5 |
 
-| anchor | flows | epochs | switches | benign real → synth | span h real → synth | port-only real → synth |
-|---|---|---|---|---|---|---|
-| *DNS loop, few switches* | | | | | | |
-| `143.88.11.11` | 66335 | 5 | 8 | 87.5% → **100%** | 953 → 518 | 99.98% → 99.99% |
-| `143.88.10.10` | 44582 | 8 | 10 | 99.6% → **100%** | 952 → 501 | 99.6% → 99.99% |
-| `143.88.3.12` | 111578 | 3 | 12 | 39.4% → **0%** | 952 → **14** | 99.99% → 99.96% |
-| `143.88.5.11` | 45300 | 8 | 34 | 98.6% → 99.9% | 953 → 346 | 99.5% → 99.9% |
-| `143.88.5.14` | 78689 | 4 | 40 | 56.2% → **100%** | 951 → 637 | 99.6% → 99.98% |
-| *DNS loop, many switches* | | | | | | |
-| `143.88.8.12` | 68677 | 5 | 1352 | 64.6% → 66.8% | 952 → 552 | 99.9% → 99.6% |
-| `143.88.9.12` | 69019 | 5 | 1352 | 64.1% → 65.8% | 951 → 388 | 99.9% → 99.7% |
-| `143.88.7.11` | 87715 | 4 | 1426 | 50.3% → 66.9% | 951 → 600 | 99.9% → 99.7% |
-| *No loop (small)* | | | | | | |
-| `143.88.11.10` | 1937 | 181 | 360 | 48.0% → 40.1% | 949 → 458 | 94.6% → 95.2% |
-| `143.88.1.18` | 1769 | 198 | 42 | 14.9% → 7.3% | 133 → 119 | 97.6% → 97.9% |
-| `143.88.6.11` | 1612 | 200 | 26 | 19.9% → 34.1% | 132 → 153 | 97.6% → 95.2% |
-| `143.88.12.12` | 1463 | 200 | 20 | 18.0% → 4.4% | 134 → 49 | 97.3% → 98.2% |
-| `143.88.10.12` | 1138 | 200 | 20 | 23.8% → 15.2% | 133 → 62 | 93.2% → 93.3% |
+A burst is a run of attack flows with no gap over 600 s. Figures for every row
+are in `build/figures/trace-<anchor>/`.
 
-"switches" counts benign<->attack transitions in the real trace.
+**What transfers.** Every twin keeps the real trace's tactics except
+`143.88.5.14`, which drops `Command and Control` (3 real flows).
+`port_only_accuracy` stays within ~2 points. None of the nine collapses to one
+class. With the capture hole gone, synthetic spans scatter either side of the
+real one on the large traces (270-628 h against 336-363) instead of all falling
+short.
 
-> These results predate `--min-bursts`. The five collapsed traces below are the
-> single-episode hosts it now excludes; `143.88.5.14` has since requalified
-> through its 2024-02-25 week (217 bursts) and its twin has not been retrained.
+**What does not.**
 
-**The five low-switch large traces collapse to one class. Treat
-`143.88.11.11`, `143.88.3.12`, `143.88.5.14`, `143.88.10.10` and `143.88.5.11`
-as unusable.** Each is a long DNS-loop benign
-run with the attack week shifted in as one block, so the real trace changes
-class only 8-40 times in 45k-112k flows. STAN conditions each flow on the five
-before it; inside a run that long, the model almost never sees a window that
-leads out of the current class, and once generation is in one class it stays
-there. `143.88.3.12` goes the other way from the rest — all attack — and loses
-the gaps with the benign flows: gap p99 11 s against a real 119 s, 14 hours of
-timeline against 952. `143.88.10.10` (0.4% attack) and `143.88.5.11` (1.4%)
-lose almost all their attack flows the same way; with a minority that small the
-benign share barely moves, which is why the column understates the failure.
+*Benign share on the DNS-loop traces is set by the loop's pace, and the pace is
+noisy.* Benign share is off by 3-38 points on the large traces, in both
+directions. It tracks how fast each twin runs the ~30 s DNS loop — `143.88.8.12`
+generates it at 45 s and loses benign share at an unchanged attack rate;
+`143.88.9.12` keeps the loop but doubles the attack rate; `143.88.5.14` gets
+both roughly right and lands within 3 points. That is the high-variance pacing
+described under Known defects, showing up in the one process that is 99% of the
+benign side.
 
-**The same loop is harmless when the trace switches often.** `143.88.8.12`,
-`143.88.9.12` and `143.88.7.11` have the same ~44k-flow DNS loop but ~1,400
-switches, and land within 2-17 points of the real benign share. The switch
-count alone is not the rule — the small traces switch 20-42 times and never
-collapse — it is few switches *combined with* long single-class runs.
+*Attack bursts come too late and too broken.* The real attacks run on a
+~20-minute cycle of ~7-flow bursts, on every large trace and most small ones. The large
+twins space bursts 39-44 minutes apart and split them into 1-5 flows. With a
+5-flow context and a DNS loop filling the gaps, the previous burst is a median
+45 flows back when the next one starts, so burst onset is effectively
+memoryless. Real attacks also sit in one ~7-day window of the 14-day benign run
+(the shifted attack week); the twins spread them over the whole timeline.
 
-**What transfers**, across the nine that do not collapse: benign share
-correlates +0.92 with the real one (mean error 9.0 points), every synthetic
-trace carries every tactic its real one has, and `port_only_accuracy` tracks
-within ~2 points. The one tactic dropped anywhere is `Command and Control` on
-the collapsed `143.88.5.14` (3 real flows), outside those nine.
+**How the earlier failures were found.** The first multi-release twins, before
+`--min-bursts` and before the benign side was made contiguous, collapsed to one
+class on five hosts (`143.88.11.11`, `143.88.3.12`, `143.88.5.14` on its old
+week, `143.88.10.10`, `143.88.5.11`): each attack was 1-4 bursts, so the model
+saw only a handful of transitions into it in 45k-112k flows and never generated
+one. The same runs showed spans at 36-67% of the real 950 hours, which turned out
+to be the 480-hour capture hole rather than a pacing effect.
 
-**What does not.** Synthetic timelines are shorter on 12 of 13 anchors: the
-large traces keep 36-67% of their 950-hour span (`143.88.3.12` aside). This is
-the pacing defect below, not something the class mix explains — the +0.83
-correlation between benign share and span that the first six traces showed is
-gone (+0.07 across all 13).
+#### Experiment: attack memory on `143.88.8.12`
 
-The four small ZeekData24-only traces reproduce the earlier run's benign shares
-exactly (`143.88.1.18` within one point), so the multi-release loader did not
-change what STAN learns from them.
+`--memory` appends two derived columns — log time since the last attack flow,
+and log attack flows in the last hour — so burst onset is no longer memoryless
+(see `AttackMemory` in `stanlab/encoding.py`). One run each, same seed, same
+trace:
+
+| | real | baseline | memory |
+|---|---|---|---|
+| burst gap median | 19.6 min | 41.1 | **33.1** |
+| burst gaps in the real 12-35 min band | 80% | 39% | **46%** |
+| burst gaps over 1 h | 0% | 30% | 28% |
+| flows per burst | 7 | 5 | 5 |
+| benign share | 64.4% | 51.1% | 82.0% |
+| DNS loop interval | 30.2 s | 45.1 | 24.6 |
+
+Memory moves the burst rhythm toward the real one, but modestly; the long tail
+of late bursts is untouched, and benign share swings the other way because this
+run paced the DNS loop fast. On the earlier trace that still had the capture
+hole, the same change gave a larger improvement (median 54 → 29 min, flows per
+burst 2 → 6). With one seed per arm the two runs do not separate a real effect
+from pacing noise; `since_attack` is also log-scaled to a one-day cap, which
+leaves 20 and 35 minutes only 0.04 apart in normalized units. Both are open.
 
 ---
 
