@@ -7,7 +7,7 @@ import sys
 from stanlab import datasets, generate, preprocess, synthesize, traces, train, visualize
 from stanlab.config import Config
 from stanlab.paths import (FIGURES_DIR, GENERATED_DIR, PREPARED_DIR, RUNS_DIR,
-                           SYNTH_TRACES_DIR, TRACES_DIR, resolve)
+                           NETSHARE_DIR, NETSHARE_TRACES_DIR, SYNTH_TRACES_DIR, TRACES_DIR, resolve)
 
 
 def _parse_selection(pairs):
@@ -148,6 +148,24 @@ def build_parser():
     p.add_argument("--window", type=int)
     p.add_argument("--seed", type=int)
 
+    # ── netshare baseline ─────────────────────────────────────────────────────
+    p = sub.add_parser("netshare-export",
+                       help="Write NetShare inputs + config per trace (build/netshare/<anchor>)")
+    p.add_argument("--traces", help="Real traces directory (default: build/traces)")
+    p.add_argument("--out", help="Output directory (default: build/netshare)")
+    p.add_argument("--anchor", dest="anchors", action="append", help="Restrict to this anchor IP")
+    p.add_argument("--window", type=int, default=20,
+                   help="Flows per NetShare series; a multiple of 10 (default: 20)")
+    p.add_argument("--steps", type=int, default=10_000,
+                   help="Gradient steps per trace; epochs = steps / batches (default: 10000)")
+
+    p = sub.add_parser("netshare-import",
+                       help="Read NetShare output back as canonical twins (build/traces_netshare)")
+    p.add_argument("--traces", help="Real traces directory (default: build/traces)")
+    p.add_argument("--netshare", help="NetShare directory (default: build/netshare)")
+    p.add_argument("--out", help="Output directory (default: build/traces_netshare)")
+    p.add_argument("--anchor", dest="anchors", action="append", help="Restrict to this anchor IP")
+
     # ── visualize ─────────────────────────────────────────────────────────────
     p = sub.add_parser("visualize", help="Chart generated flows against the real ones")
     p.add_argument("--run", help="Run directory (default: build/runs/<tag>)")
@@ -229,6 +247,14 @@ def _dispatch(args, config):
             min_bursts=args.min_bursts,
             burst_gap=args.burst_gap,
         )
+    elif args.command in ("netshare-export", "netshare-import"):
+        from stanlab.baselines import netshare
+        if args.command == "netshare-export":
+            netshare.export(args.traces or TRACES_DIR, args.out or NETSHARE_DIR,
+                            window=args.window, steps=args.steps, anchors=args.anchors)
+        else:
+            netshare.import_(args.traces or TRACES_DIR, args.netshare or NETSHARE_DIR,
+                             args.out or NETSHARE_TRACES_DIR, anchors=args.anchors)
     elif args.command == "synth-traces":
         synthesize.run(
             config,

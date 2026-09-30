@@ -565,6 +565,43 @@ def test_attack_memory():
           and plain.memory_tracker() is None and plain.dim == BASE_DIM + plain.n_labels)
 
 
+def test_netshare_frames():
+    """Canonical <-> NetShare CSV layout is lossless for the fields it carries."""
+    print("\nnetshare export/import frames")
+    from stanlab.baselines.netshare import (build_config, from_netshare_frame,
+                                            to_netshare_frame)
+    flows = make_flows(300, seed=41)
+    flows = flows[flows["src_ip"] == ANCHOR].reset_index(drop=True)   # anchor_mode=source
+    flows["proto"] = flows["proto"].map(lambda p: p if p in ("tcp", "udp") else "other")
+    frame = to_netshare_frame(flows, window=20, anchor=ANCHOR)
+    back = from_netshare_frame(frame, ANCHOR)
+    ref = flows.sort_values("ts", kind="stable").reset_index(drop=True)
+    for col in ("src_ip", "dst_ip", "src_port", "dst_port", "proto", "pkts", "bytes", "label"):
+        check(f"{col} round-trips", (back[col].astype(str) == ref[col].astype(str)).all())
+    check("ts round-trips to the microsecond", np.allclose(back["ts"], ref["ts"], atol=1e-6))
+    check("duration round-trips", np.allclose(back["duration"], ref["duration"]))
+    sizes = frame.groupby(["dstip", "win"]).size()
+    check("no series is longer than the window", int(sizes.max()) <= 20, str(sizes.max()))
+    config = build_config("/tmp/raw.csv", frame, window=20, epochs=1)
+    from stanlab.baselines.netshare import epochs_for
+    from stanlab.baselines.netshare import batch_size_for
+    check("a small trace gets a batch it can fill (the loader drops partial batches)",
+          batch_size_for(63) == 63 and batch_size_for(4375) == 100)
+    check("step budget counts whole batches: 1/epoch -> 10000 epochs, 43/epoch -> 233",
+          epochs_for(63, 10_000) == 10_000 and epochs_for(4375, 10_000) == 233,
+          f"{epochs_for(63, 10_000)}, {epochs_for(4375, 10_000)}")
+    ts_cols = {c["column"] for c in config["pre_post_processor"]["config"]["timeseries"]}
+    check("label and ports are series columns, not metadata",
+          {"label", "srcport", "dstport"} <= ts_cols)
+    meta_cols = {c["column"] for c in config["pre_post_processor"]["config"]["metadata"]}
+    check("the anchor is not generated", "srcip" not in frame and meta_cols == {"dstip", "win"})
+    try:
+        to_netshare_frame(make_flows(50, seed=42), window=20, anchor=ANCHOR)
+        check("inbound flows are rejected", False)
+    except ValueError:
+        check("inbound flows are rejected", True)
+
+
 if __name__ == "__main__":
     test_roundtrip()
     test_targets()
@@ -579,6 +616,7 @@ if __name__ == "__main__":
     test_port_vocab()
     test_persistence()
     test_attack_memory()
+    test_netshare_frames()
     print()
     if FAILURES:
         print(f"{len(FAILURES)} FAILED: {', '.join(FAILURES)}")
