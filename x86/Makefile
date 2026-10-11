@@ -2,7 +2,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 SCRIPTS  := scripts
-VMS      := router client server
+VMS      := router client server c2
 SSH_CFG  := host-ssh/config.generated
 
 # ── Meta ──────────────────────────────────────────────────────────────────────
@@ -30,8 +30,9 @@ create: ssh-config ## Create all VMs (idempotent)
 .PHONY: start
 start: ## Start all VMs (router first so lab segments have a gateway at boot)
 	@bash $(SCRIPTS)/start_vm.sh router
-	@bash $(SCRIPTS)/start_vm.sh client
-	@bash $(SCRIPTS)/start_vm.sh server
+	@for vm in $(filter-out router,$(VMS)); do \
+		bash $(SCRIPTS)/start_vm.sh $$vm; \
+	done
 
 .PHONY: stop
 stop: ## Stop all VMs
@@ -79,6 +80,10 @@ ssh-router: ## SSH into router VM
 .PHONY: ssh-server
 ssh-server: ## SSH into server VM
 	@bash $(SCRIPTS)/ssh_vm.sh server
+
+.PHONY: ssh-c2
+ssh-c2: ## SSH into c2 (external endpoint) VM
+	@bash $(SCRIPTS)/ssh_vm.sh c2
 
 # ── Testing ───────────────────────────────────────────────────────────────────
 .PHONY: test
@@ -143,3 +148,17 @@ verify: ## Verify Zeek logs contain expected traffic
 demo: deploy start-server start-zeek run-client stop-zeek collect-logs verify ## Run the full Zeek demo end-to-end
 	@echo ""
 	@echo "Zeek demo complete. Logs in build/zeek-logs/"
+
+# ── Attack scenarios (labeled dataset generation) ──────────────────────────────
+.PHONY: scenario-tunneling
+scenario-tunneling: ## Run protocol-tunneling scenario → labeled dataset in build/datasets/
+	@bash $(SCRIPTS)/run_tunneling.sh
+
+.PHONY: install-chisel
+install-chisel: ## Install chisel on the attacker (client) and endpoint (c2) VMs
+	@bash $(SCRIPTS)/install_chisel.sh client
+	@bash $(SCRIPTS)/install_chisel.sh c2
+
+.PHONY: install-ghosts
+install-ghosts: ## Build GHOSTS Lite benign client on the workstation (client) VM
+	@bash $(SCRIPTS)/install_ghosts.sh client

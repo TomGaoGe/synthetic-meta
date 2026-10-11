@@ -49,6 +49,12 @@ lab:
       intnet_name: "lab-netB"
       subnet: "10.10.2.0/24"
       gateway: "10.10.2.1"
+    netC:
+      description: "Router ↔ external 'internet' segment (tunnel/exfil endpoints)"
+      type: intnet
+      intnet_name: "lab-netC"
+      subnet: "10.10.3.0/24"
+      gateway: "10.10.3.1"
 
   # ── Virtual machines ───────────────────────────────────────────────────────
   vms:
@@ -64,8 +70,13 @@ lab:
       # Lab subnets via router only. Default route stays on mgmt (NAT) so apt
       # and outbound traffic work; a second default via the lab NIC breaks
       # netplan/systemd-networkd on Ubuntu 24.04.
+      # client doubles as the "compromised workstation" (attacker) in attack
+      # scenarios. Reaching both the server segment and the external segment
+      # must go through the router so the Zeek sensor observes it.
       routes:
         - to: "10.10.2.0/24"
+          via: "10.10.1.1"
+        - to: "10.10.3.0/24"
           via: "10.10.1.1"
 
     router:
@@ -83,6 +94,9 @@ lab:
         - network: netB
           mac: "52:54:00:02:02:01"
           ip: "10.10.2.1/24"
+        - network: netC
+          mac: "52:54:00:03:03:01"
+          ip: "10.10.3.1/24"
       packages_extra:
         - iptables
         - nftables
@@ -100,3 +114,20 @@ lab:
       routes:
         - to: "10.10.1.0/24"
           via: "10.10.2.1"
+
+    # External "internet" endpoint. Hosts the tunnel server (chisel) and a
+    # benign web target for the protocol-tunneling scenario; later also the
+    # exfil "cloud" (MinIO). Not an attacker itself — it is the destination
+    # the compromised workstation talks to across the sensor.
+    c2:
+      hostname: c2
+      ssh_port_forward: 2204
+      interfaces:
+        - network: mgmt
+          mac: "52:54:00:00:00:04"
+        - network: netC
+          mac: "52:54:00:03:03:02"
+          ip: "10.10.3.2/24"
+      routes:
+        - to: "10.10.1.0/24"
+          via: "10.10.3.1"
