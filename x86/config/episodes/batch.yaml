@@ -1,0 +1,37 @@
+# Batch episode for building a multi-episode dataset (run several seeds).
+# Shorter windows than default + more compromised hosts, so each run is quick
+# (~4 min) and yields more positive-class hosts for grouped-by-episode splits.
+#   for s in 2 3 4 5 6; do bash scripts/run_episode.sh config/episodes/batch.yaml --seed $s; done
+
+episode:
+  seed: 2
+
+  population:
+    benign_count: 10
+    compromised_count: 3
+
+  ip_pool:
+    cidr: 10.10.1.0/24
+    start: 20
+
+  endpoint: c2
+
+  ports:
+    benign: 8080
+    tunnel_mismatch: 8443
+
+  schedule:
+    warmup_s: 40
+    attack_duration_s: 180
+    cooldown_s: 20
+
+  randomize:
+    benign:
+      requests_per_min: [6, 24]
+      jitter_pct: [20, 60]
+    malicious:
+      check_in_interval_s: [15, 45]
+      jitter_pct: [10, 40]
+      payload_bytes: [256, 2048]
+      requests_per_checkin: [1, 5]
+      service_port_match: false
