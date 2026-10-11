@@ -38,9 +38,10 @@ scenario:
     # Legitimate use of the same protocol to the same endpoint. The only thing
     # that differs from the attack is intent/cadence/duration — so the model has
     # to learn behavior, not a trivial "who is talking to c2" shortcut.
-    #   web_browse: built-in shell generator (default; no build, validated)
-    #   ghosts:     GHOSTS Lite NPC traffic (realistic; see docs/benign-ghosts.md)
-    generator: web_browse
+    #   ghosts:     GHOSTS Lite NPC traffic (default; realistic, validated on
+    #               metal — see docs/benign-ghosts.md; builds from source once)
+    #   web_browse: built-in shell generator (no-build fallback)
+    generator: ghosts
     knobs:
       requests_per_min: 12
       jitter_pct: 40

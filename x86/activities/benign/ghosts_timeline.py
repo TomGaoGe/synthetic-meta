@@ -11,9 +11,17 @@ each event has Command, CommandArgs (URLs), and DelayAfter ({random,min,max}).
 application.json is written for STANDALONE operation (API/sockets/results off),
 so the client runs purely from the local timeline with no GHOSTS API server.
 
+GHOSTS cadence (verified against the v9.3.0 source): the LiteHttp handler fires
+a *burst* of 1-9 page requests per scheduled run (no delay between them), then
+the Quartz scheduler waits and repeats forever. The repeat interval in SECONDS
+is DelayAfter/10 (GHOSTS divides the DelayAfter value by 10 and feeds it to
+WithIntervalInSeconds, plus an internal +/-10% jitter). So to space bursts ~T
+seconds apart we must write DelayAfter = T*10. This script takes the interval in
+real seconds and does that conversion.
+
 Usage:
   ghosts_timeline.py --target http://10.10.3.2:8080 --out <dir>
-                     [--min-delay-ms 3000] [--max-delay-ms 30000] [--paths N]
+                     [--min-interval-s 8] [--max-interval-s 20] [--paths N]
 """
 
 import argparse
@@ -42,8 +50,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--target", required=True, help="internal content base URL, e.g. http://10.10.3.2:8080")
     ap.add_argument("--out", required=True, help="output dir for application.json + timeline.json")
-    ap.add_argument("--min-delay-ms", type=int, default=3000)
-    ap.add_argument("--max-delay-ms", type=int, default=30000)
+    ap.add_argument("--min-interval-s", type=int, default=8,
+                    help="min real seconds between bursts")
+    ap.add_argument("--max-interval-s", type=int, default=20,
+                    help="max real seconds between bursts")
     ap.add_argument("--paths", type=int, default=40, help="number of candidate URLs")
     ap.add_argument("--seed", type=int, default=None)
     args = ap.parse_args()
@@ -54,14 +64,22 @@ def main():
     out = Path(args.out)
     (out).mkdir(parents=True, exist_ok=True)
 
+    # GHOSTS uses DelayAfter/10 as the repeat interval in seconds (see module
+    # docstring), so convert desired real-second spacing to the DelayAfter unit.
+    min_delay = max(args.min_interval_s, 1) * 10
+    max_delay = max(args.max_interval_s, args.min_interval_s, 1) * 10
+
+    # GHOSTS Lite drives HTTP through the handler serialized as "BrowserFirefox"
+    # (its browser-less LiteHttp handler registers under that enum value — the
+    # Lite sample config ships exactly this handler type). The browser handler
+    # uses UtcTimeBlocks rather than UtcTimeOn/Off.
     timeline = {
         "Status": "Run",
         "TimeLineHandlers": [
             {
-                "HandlerType": "LiteHttp",
-                "Initial": "",
-                "UtcTimeOn": "00:00:00",
-                "UtcTimeOff": "24:00:00",
+                "HandlerType": "BrowserFirefox",
+                "Initial": "about:blank",
+                "UtcTimeBlocks": ["00:00:00", "23:59:00"],
                 "Loop": "True",
                 "TimeLineEvents": [
                     {
@@ -69,8 +87,8 @@ def main():
                         "CommandArgs": build_urls(args.target, args.paths),
                         "DelayAfter": {
                             "random": True,
-                            "min": args.min_delay_ms,
-                            "max": args.max_delay_ms,
+                            "min": min_delay,
+                            "max": max_delay,
                         },
                         "DelayBefore": 0,
                     }
@@ -92,7 +110,8 @@ def main():
 
     (out / "timeline.json").write_text(json.dumps(timeline, indent=2))
     (out / "application.json").write_text(json.dumps(application, indent=2))
-    print(f"Wrote {out}/timeline.json ({args.paths} URLs → {args.target}) and application.json")
+    print(f"Wrote {out}/timeline.json ({args.paths} URLs → {args.target}, "
+          f"burst every {args.min_interval_s}-{args.max_interval_s}s) and application.json")
 
 
 if __name__ == "__main__":

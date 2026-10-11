@@ -33,6 +33,8 @@ PY
 
 router_now() { bash "${SCRIPTS_DIR}/ssh_vm.sh" router "date +%s.%N" 2>/dev/null | tr -d '[:space:]'; }
 
+ssh_do() { bash "${SCRIPTS_DIR}/ssh_vm.sh" "$1" "$2"; }
+
 # ── Read scenario ──────────────────────────────────────────────────────────────
 ATTACKER="$(sget '.scenario.actors.attacker')"
 ENDPOINT="$(sget '.scenario.actors.endpoint')"
@@ -87,19 +89,20 @@ scp -q -F "$SSH_CONFIG" "${REPO_ROOT}/activities/benign/run_ghosts.sh" "${ATTACK
 if [[ "$BENIGN_GEN" == "ghosts" ]]; then
     bash "${SCRIPTS_DIR}/install_ghosts.sh" "$ATTACKER"
     GH_CFG="$(mktemp -d)"
+    # GHOSTS fires a burst of ~1-9 page loads per scheduled run, so model the
+    # benign rate as bursts-per-minute: with ~5 requests/burst, the inter-burst
+    # interval (seconds) is ~ 300/requests_per_min, spread by the jitter knob.
     rpm="${BENIGN_RPM:-12}"; [[ "$rpm" -gt 0 ]] 2>/dev/null || rpm=12
-    base_ms=$(( 60000 / rpm ))
-    min_ms=$(( base_ms * (100 - BENIGN_JITTER) / 100 ))
-    max_ms=$(( base_ms * (100 + BENIGN_JITTER) / 100 ))
+    base_s=$(( 300 / rpm )); (( base_s >= 2 )) || base_s=2
+    min_s=$(( base_s * (100 - BENIGN_JITTER) / 100 )); (( min_s >= 1 )) || min_s=1
+    max_s=$(( base_s * (100 + BENIGN_JITTER) / 100 )); (( max_s > min_s )) || max_s=$(( min_s + 1 ))
     python3 "${REPO_ROOT}/activities/benign/ghosts_timeline.py" \
         --target "http://${ENDPOINT_IP}:${BENIGN_PORT}" --out "$GH_CFG" \
-        --min-delay-ms "$min_ms" --max-delay-ms "$max_ms"
+        --min-interval-s "$min_s" --max-interval-s "$max_s"
     ssh_do "$ATTACKER" "mkdir -p ~/ghosts-lite/config"
     scp -q -F "$SSH_CONFIG" "${GH_CFG}/application.json" "${GH_CFG}/timeline.json" "${ATTACKER}:~/ghosts-lite/config/"
     rm -rf "$GH_CFG"
 fi
-
-ssh_do() { bash "${SCRIPTS_DIR}/ssh_vm.sh" "$1" "$2"; }
 
 cleanup() {
     log_info "Cleaning up scenario processes..."
