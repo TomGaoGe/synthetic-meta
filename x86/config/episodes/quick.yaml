@@ -1,0 +1,36 @@
+# Fast smoke episode: few hosts, short windows. Shakes out the netns build,
+# launch, capture and labeling end to end in ~2 minutes. Not for real datasets.
+#   run: bash scripts/run_episode.sh config/episodes/quick.yaml
+
+episode:
+  seed: 1
+
+  population:
+    benign_count: 3
+    compromised_count: 1
+
+  ip_pool:
+    cidr: 10.10.1.0/24
+    start: 20
+
+  endpoint: c2
+
+  ports:
+    benign: 8080
+    tunnel_mismatch: 8443
+
+  schedule:
+    warmup_s: 20
+    attack_duration_s: 60
+    cooldown_s: 10
+
+  randomize:
+    benign:
+      requests_per_min: [12, 30]
+      jitter_pct: [20, 50]
+    malicious:
+      check_in_interval_s: [10, 20]
+      jitter_pct: [10, 30]
+      payload_bytes: [256, 1024]
+      requests_per_checkin: [2, 4]
+      service_port_match: false

@@ -154,6 +154,10 @@ demo: deploy start-server start-zeek run-client stop-zeek collect-logs verify ##
 scenario-tunneling: ## Run protocol-tunneling scenario → labeled dataset in build/datasets/
 	@bash $(SCRIPTS)/run_tunneling.sh
 
+.PHONY: episode
+episode: ## Run a multi-host episode (many benign + few compromised) → per-flow + per-host labels
+	@bash $(SCRIPTS)/run_episode.sh
+
 .PHONY: install-chisel
 install-chisel: ## Install chisel on the attacker (client) and endpoint (c2) VMs
 	@bash $(SCRIPTS)/install_chisel.sh client
