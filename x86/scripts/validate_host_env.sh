@@ -46,6 +46,12 @@ else
     fail "vboxdrv module not loaded. Try: sudo /sbin/vboxconfig  (or: sudo modprobe vboxdrv)"
 fi
 
+if lsmod 2>/dev/null | grep -Eq '^kvm_(intel|amd)'; then
+    fail "KVM module loaded — VirtualBox will fail with VERR_VMX_IN_VMX_ROOT_MODE. Run: sudo modprobe -r kvm_intel kvm_amd kvm"
+else
+    pass "KVM module not loaded (no VT-x conflict)"
+fi
+
 # ── qemu-img (for qcow2 → VDI conversion) ─────────────────────────────────────
 log_info "Checking qemu-img..."
 if command -v qemu-img &>/dev/null; then
