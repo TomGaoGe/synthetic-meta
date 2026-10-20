@@ -27,6 +27,7 @@ CHECK_IN_INTERVAL_S="${CHECK_IN_INTERVAL_S:-30}"
 C2_JITTER_PCT="${C2_JITTER_PCT:-20}"
 PAYLOAD_BYTES="${PAYLOAD_BYTES:-512}"
 REQUESTS_PER_CHECKIN="${REQUESTS_PER_CHECKIN:-3}"
+SERVICE_PORT_MATCH="${SERVICE_PORT_MATCH:-0}"
 
 # ── Benign browsing (background, runs for the whole capture) ─────────────────────
 benign_browse() {
@@ -92,12 +93,61 @@ tunnel_beacons() {
     pkill -x chisel 2>/dev/null || true
 }
 
+# -- Quiet HTTP beacon (compromised + service_port_match; plain HTTP, no tunnel) --
+# A realistic C2 check-in: plain HTTP to the c2 sink on TUNNEL_PORT, so the sensor
+# records service=http exactly like benign browsing, with small/varied requests
+# whose byte+packet counts overlap ordinary traffic. The remaining tell is the
+# RHYTHM of the check-ins (a regular interval), which per-flow features do not
+# expose -- that is deliberate (see docs/episodes.md: perceiving rhythm is phase 2).
+http_beacon() {
+    C2_IP="$C2_IP" PORT="$TUNNEL_PORT" CI="$CHECK_IN_INTERVAL_S" CJ="$C2_JITTER_PCT" \
+    PB="$PAYLOAD_BYTES" RPC="$REQUESTS_PER_CHECKIN" ATTACK_S="$ATTACK_S" STOP="$STOP_FILE" \
+    python3 - <<'PY'
+import os, time, random, urllib.request, urllib.error
+host=os.environ["C2_IP"]; port=os.environ["PORT"]
+ci=float(os.environ["CI"]); cj=float(os.environ["CJ"])/100.0
+pb=int(os.environ["PB"]); rpc=int(os.environ["RPC"])
+attack=float(os.environ["ATTACK_S"]); stop=os.environ["STOP"]
+base=f"http://{host}:{port}"
+end=time.time()+attack; n=0
+# One check-in = a short burst of small requests: poll for "tasks" and now and
+# then post a small result. Varied paths -> varied response sizes, small payloads
+# -> byte/packet shapes that overlap benign browsing. The regular INTERVAL between
+# check-ins is the realistic signal, not any single flow's size.
+while time.time()<end and not os.path.exists(stop):
+    for _ in range(max(1, rpc)):
+        poll=f"/task?id={random.randint(1,9999)}"
+        try:
+            urllib.request.urlopen(base+poll, timeout=10).read(); n+=1
+        except (urllib.error.URLError, OSError) as e:
+            print(f"beacon poll error: {e}", flush=True)
+        if random.random()<0.5:
+            data=b"x"*max(1, int(pb*random.uniform(0.5,1.0)))
+            try:
+                req=urllib.request.Request(base+"/submit", data=data,
+                    headers={"Content-Type":"application/octet-stream"}, method="POST")
+                urllib.request.urlopen(req, timeout=10).read(); n+=1
+            except (urllib.error.URLError, OSError) as e:
+                print(f"beacon post error: {e}", flush=True)
+    remaining=end-time.time()
+    if remaining<=0: break
+    time.sleep(max(0.0, min(ci*(1+random.uniform(-cj,cj)), remaining)))
+print(f"beacon made {n} requests", flush=True)
+PY
+}
+
 benign_browse >>"${LOG_PREFIX}.benign.log" 2>&1 &
 bpid=$!
 
 if [[ "$ROLE" == "compromised" ]]; then
     sleep "$WARMUP_S"
-    [[ -e "$STOP_FILE" ]] || tunnel_beacons >>"${LOG_PREFIX}.tunnel.log" 2>&1
+    if [[ ! -e "$STOP_FILE" ]]; then
+        if [[ "$SERVICE_PORT_MATCH" == "1" ]]; then
+            http_beacon >>"${LOG_PREFIX}.tunnel.log" 2>&1   # quiet plain-HTTP C2
+        else
+            tunnel_beacons >>"${LOG_PREFIX}.tunnel.log" 2>&1  # loud chisel tunnel
+        fi
+    fi
 fi
 
 wait "$bpid" 2>/dev/null || true

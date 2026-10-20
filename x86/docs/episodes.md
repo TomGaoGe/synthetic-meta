@@ -77,10 +77,32 @@ benign and malicious populations are diverse:
 - compromised (on top of benign browsing): `check_in_interval_s`, `jitter_pct`,
   `payload_bytes`, `requests_per_checkin`, and `service_port_match`.
 
-`service_port_match` is the hardness lever. It stays `false` for now (tunnel on
-8443 = plain service↔port mismatch, an easy signal). Setting it `true` makes the
-tunnel reuse the benign port; that needs a separate inner service on c2 (8080 is
-the content server today) and is the next reality-gap step.
+`service_port_match` is the hardness lever, and it changes the *attack transport*:
+
+- **`false` (loud control)** — the compromised host runs the `chisel` tunnel to
+  the c2 on port 8443. Zeek records `service=http,websocket` and the tunnel moves
+  far more data than a page load. This is trivially separable: an ablation on the
+  collected data showed `service`, raw volume (`pkts_total`/`bytes_total`), and
+  `history` each *independently* give PR-AUC ~1.000. The task is too easy.
+- **`true` (quiet beacon, phase 1)** — the host instead beacons over **plain
+  HTTP** to a dedicated c2 sink port (`ports.tunnel_match`, 8081), with small,
+  varied requests (`payload_bytes`, `requests_per_checkin`). The sensor now
+  records `service=http` for *both* classes, and the beacon's byte/packet shapes
+  overlap benign browsing — so none of the easy per-flow tells survive. See
+  `config/episodes/match.yaml`. The ground-truth label still comes from the sink
+  port, which is excluded from features like every other identifier.
+
+Why a dedicated sink port and not simply chisel-on-8080: chisel's transport is a
+WebSocket upgrade, so Zeek would still record `http,websocket` whatever port it
+runs on — moving the port alone does not remove the `service` tell. A plain-HTTP
+beacon does, and is closer to real HTTP C2 (ATT&CK T1071.001) anyway.
+
+The deliberate residual signal under `true` is the **check-in rhythm** (a regular
+interval between beacons). Per-flow features do not expose rhythm, so the per-flow
+baseline is expected to collapse toward chance — that collapse is the phase-1
+result. **Phase 2** adds per-host temporal features (inter-arrival regularity) so
+a model can perceive and exploit that rhythm, plus an earliness measure (how few
+check-ins are needed to decide).
 
 ## Scope / next
 

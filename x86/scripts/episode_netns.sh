@@ -31,7 +31,8 @@ for h in plan["hosts"]:
     print(h["id"], h["ip"], h["role"], h["tunnel_port"],
           k.get("requests_per_min",12), k.get("jitter_pct",40),
           k.get("check_in_interval_s",30), k.get("c2_jitter_pct",20),
-          k.get("payload_bytes",512), k.get("requests_per_checkin",3))
+          k.get("payload_bytes",512), k.get("requests_per_checkin",3),
+          1 if k.get("service_port_match") else 0)
 PY
 }
 
@@ -44,7 +45,7 @@ setup() {
     sudo sysctl -qw net.ipv4.conf.all.proxy_arp=1
     sudo sysctl -qw "net.ipv4.conf.${NETA}.proxy_arp=1"
     sudo sysctl -qw net.ipv4.conf.all.rp_filter=2
-    while read -r id ip role tport rpm jit ci cj pb rpc; do
+    while read -r id ip role tport rpm jit ci cj pb rpc spm; do
         local ns vh vn; ns="$(ns_of "$id")"; vh="$(vh_of "$id")"; vn="$(vn_of "$id")"
         sudo ip netns del "$ns" 2>/dev/null || true
         sudo ip link del "$vh" 2>/dev/null || true
@@ -65,12 +66,13 @@ setup() {
 launch() {
     local total="$3" warmup="$4" attack="$5" stop="$6" logdir="$7"
     rm -f "$stop"; mkdir -p "$logdir"
-    while read -r id ip role tport rpm jit ci cj pb rpc; do
+    while read -r id ip role tport rpm jit ci cj pb rpc spm; do
         local ns; ns="$(ns_of "$id")"
         sudo ip netns exec "$ns" env \
             REQUESTS_PER_MIN="$rpm" JITTER_PCT="$jit" \
             CHECK_IN_INTERVAL_S="$ci" C2_JITTER_PCT="$cj" \
             PAYLOAD_BYTES="$pb" REQUESTS_PER_CHECKIN="$rpc" \
+            SERVICE_PORT_MATCH="$spm" \
             bash "$AGENT" "$role" "$ENDPOINT_IP" "$BENIGN_PORT" "$tport" \
                 "$total" "$warmup" "$attack" "$stop" "${logdir}/${id}" \
             >/dev/null 2>&1 &
@@ -82,7 +84,7 @@ teardown() {
     local stop="$3"
     [[ -n "${stop:-}" ]] && touch "$stop"
     sudo pkill -f host_agent.sh 2>/dev/null || true
-    while read -r id ip role tport rpm jit ci cj pb rpc; do
+    while read -r id ip role tport rpm jit ci cj pb rpc spm; do
         local ns vh; ns="$(ns_of "$id")"; vh="$(vh_of "$id")"
         sudo ip netns exec "$ns" pkill -x chisel 2>/dev/null || true
         sudo ip netns del "$ns" 2>/dev/null || true

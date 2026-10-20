@@ -54,6 +54,7 @@ def main():
     ports = cfg["ports"]
     benign_port = int(ports["benign"])
     tunnel_mismatch_port = int(ports["tunnel_mismatch"])
+    tunnel_match_port = int(ports.get("tunnel_match", 8081))
 
     rnd = cfg["randomize"]
     bspec = rnd["benign"]
@@ -79,7 +80,7 @@ def main():
                 "requests_per_checkin": sample_int(rng, mspec["requests_per_checkin"]),
                 "service_port_match": spm,
             })
-            tunnel_port = benign_port if spm else tunnel_mismatch_port
+            tunnel_port = tunnel_match_port if spm else tunnel_mismatch_port
         else:
             tunnel_port = 0
         hosts.append({
@@ -95,7 +96,8 @@ def main():
         "episode_id": episode_id,
         "seed": seed,
         "endpoint_ip": args.endpoint_ip,
-        "ports": {"benign": benign_port, "tunnel_mismatch": tunnel_mismatch_port},
+        "ports": {"benign": benign_port, "tunnel_mismatch": tunnel_mismatch_port,
+                  "tunnel_match": tunnel_match_port},
         "schedule": {
             "warmup_s": int(cfg["schedule"]["warmup_s"]),
             "attack_duration_s": int(cfg["schedule"]["attack_duration_s"]),

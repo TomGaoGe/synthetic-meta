@@ -25,6 +25,7 @@ episode:
   ports:
     benign: 8080             # c2 content server (benign web target)
     tunnel_mismatch: 8443    # tunnel port when service_port_match is false
+    tunnel_match: 8081       # plain-HTTP C2 sink when service_port_match is true
 
   schedule:
     warmup_s: 60             # benign-only baseline before any tunnel starts

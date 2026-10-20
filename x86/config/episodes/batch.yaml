@@ -19,6 +19,7 @@ episode:
   ports:
     benign: 8080
     tunnel_mismatch: 8443
+    tunnel_match: 8081
 
   schedule:
     warmup_s: 40
