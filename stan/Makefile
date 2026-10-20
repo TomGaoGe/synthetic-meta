@@ -70,6 +70,12 @@ netshare-env: ## Create NetShare's conda env (NETSHARE_ENV=); Linux x86_64 recom
 netshare-export: ## Traces -> NetShare inputs in build/netshare (NS_WINDOW=, NS_STEPS=)
 	@$(STANLAB) netshare-export --window $(NS_WINDOW) --steps $(NS_STEPS)
 
+.PHONY: netshare-bundle
+netshare-bundle: ## Pack baselines/ + build/netshare for a remote box (-> build/netshare-bundle.tgz)
+	@tar czf build/netshare-bundle.tgz --exclude='*/work' --exclude='config.resolved.json' \
+		-C .. stan/baselines stan/build/netshare
+	@echo "[OK]    build/netshare-bundle.tgz ($$(du -h build/netshare-bundle.tgz | cut -f1)); on the box: tar xzf ... && cd stan && bash baselines/aws_run.sh"
+
 .PHONY: netshare-train
 netshare-train: ## Train + generate every exported trace in NetShare's env
 	@conda run -n $(NETSHARE_ENV) --no-capture-output python baselines/netshare_driver.py --all build/netshare

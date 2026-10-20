@@ -240,10 +240,13 @@ def import_(traces_dir, netshare_dir, out_dir, anchors=None):
         anchor = item["anchor_ip"]
         if anchors and anchor not in anchors:
             continue
-        csv = _latest_syn_csv(Path(item["folder"]) / WORK_DIR)
+        # By anchor under netshare_dir, not the recorded path: the folders may
+        # have been trained elsewhere and copied back.
+        folder = netshare_dir / anchor
+        csv = _latest_syn_csv(folder / WORK_DIR)
         if csv is None:
             missing.append(anchor)
-            logger.warning("%s: no NetShare output under %s yet", anchor, item["folder"])
+            logger.warning("%s: no NetShare output under %s yet", anchor, folder)
             continue
         synth = from_netshare_frame(pd.read_csv(csv), anchor)
         path = out_dir / f"{anchor}.parquet"

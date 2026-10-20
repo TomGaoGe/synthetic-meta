@@ -29,6 +29,12 @@ def run(folder, stages):
     config, work = folder / "config.json", folder / "work"
     if not config.exists():
         raise SystemExit(f"{folder} has no config.json; run 'stanlab netshare-export' first.")
+    # Point NetShare at this folder's raw.csv wherever the folder now lives, so
+    # an export made on one machine trains on another (e.g. copied to EC2).
+    resolved = json.loads(config.read_text())
+    resolved["global_config"]["original_data_file"] = str(folder / "raw.csv")
+    config = folder / "config.resolved.json"
+    config.write_text(json.dumps(resolved, indent=2))
     generator = Generator(config=str(config))
     started = time.time()
     if "train" in stages:
@@ -50,8 +56,11 @@ def main(argv=None):
 
     folders = args.folders
     if args.all:
-        exported = json.loads((Path(folders[0]) / "export.json").read_text())
-        folders = [t["folder"] for t in exported["traces"]]
+        # Folders are named by anchor under the export root, which may have
+        # moved since export; never trust the absolute paths recorded there.
+        root = Path(folders[0])
+        exported = json.loads((root / "export.json").read_text())
+        folders = [str(root / t["anchor_ip"]) for t in exported["traces"]]
     stages = ("train", "generate") if args.stage == "both" else (args.stage,)
 
     # Our key includes a synthetic window index, so repeated generated keys are
