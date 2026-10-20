@@ -11,8 +11,11 @@
 #   3. PARALLEL worker processes, each taking every PARALLEL-th trace
 #   4. build/netshare-results.tgz: just the synthetic CSVs + logs
 #
-# PARALLEL defaults to 2 (one GPU, 4 vCPUs on a g4dn.xlarge). Traces whose
-# work/post_processed_data already holds a syn_df CSV are skipped.
+# PARALLEL defaults to 2 (one GPU, 4 vCPUs on a g4dn.xlarge). Each worker gets
+# nproc / PARALLEL torch threads, so workers do not oversubscribe the CPU.
+# Largest traces are dealt out first, so no worker ends up with two of them
+# while another idles. Traces whose work/post_processed_data already holds a
+# syn_df CSV are skipped.
 set -euo pipefail
 
 STAN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -38,7 +41,9 @@ PY="$(conda run -n "$ENV_NAME" python -c 'import sys; print(sys.executable)')"
 "$PY" -c "import torch; print('[INFO] torch', torch.__version__, '| CUDA available:', torch.cuda.is_available())"
 
 # 3. workers
-mapfile -t ANCHORS < <("$PY" -c "import json; [print(t['anchor_ip']) for t in json.load(open('build/netshare/export.json'))['traces']]")
+mapfile -t ANCHORS < <("$PY" -c "import json; t = json.load(open('build/netshare/export.json'))['traces']; [print(x['anchor_ip']) for x in sorted(t, key=lambda x: -x['flows'])]")
+THREADS=$(( $(nproc) / PARALLEL )); [ "$THREADS" -lt 1 ] && THREADS=1
+export OMP_NUM_THREADS="$THREADS" MKL_NUM_THREADS="$THREADS"
 TODO=()
 for a in "${ANCHORS[@]}"; do
     if ls "build/netshare/$a/work/post_processed_data/"syn_df,*.csv >/dev/null 2>&1; then
@@ -47,7 +52,7 @@ for a in "${ANCHORS[@]}"; do
         TODO+=("build/netshare/$a")
     fi
 done
-echo "[INFO] ${#TODO[@]} trace(s) to run on $PARALLEL worker(s); logs in $LOGS"
+echo "[INFO] ${#TODO[@]} trace(s) to run on $PARALLEL worker(s), $THREADS thread(s) each; logs in $LOGS"
 
 pids=()
 for ((w = 0; w < PARALLEL; w++)); do
