@@ -597,79 +597,11 @@ leaves 20 and 35 minutes only 0.04 apart in normalized units. Both are open.
 
 ---
 
-## NetShare baseline
+## Baselines
 
-[NetShare](https://github.com/netsharecmu/NetShare) (SIGCOMM '22) is the
-sequence-aware GAN compared against STAN: a DoppelGANger time-series GAN that
-groups rows by a key and learns each group as one series. Only rows inside a
-group depend on each other, so the key is the modelling decision.
-
-```bash
-make netshare-env                       # once: NetShare's own conda env (Linux x86_64 recommended)
-make netshare-export                    # traces -> build/netshare/<anchor>/{raw.csv, config.json} (NS_STEPS=10000)
-make netshare-train                     # train + generate in NetShare's env (NETSHARE_ENV=netshare)
-make netshare-import                    # -> build/traces_netshare/<anchor>.parquet + manifest.json
-```
-
-**Key = (dst_ip, window of 20 flows); the source is always the anchor** and is
-written back on import rather than generated. NetShare's default five-tuple
-does not work on Zeek conn logs: every connection has a fresh source port, so
-93-97% of five-tuple series are one flow long and the GAN becomes a row-by-row
-generator. Keying on the address pair makes each series a conversation — port,
-protocol, volume and the **label** are series columns, so e.g. SMB recon
-followed by a 4848 brute force is learnable. Pairs alone give a host ~6-23
-series, too few samples for a GAN, so each pair's flows are cut into windows
-(`NS_WINDOW`, a multiple of 10 because of NetShare's `sample_len`); the window
-index joins the key on export and is dropped on import.
-
-| anchor | flows | destinations | series (windows of 20) |
-|---|---|---|---|
-| `143.88.7.11` | 87442 | 6 | 4375 |
-| `143.88.9.12` | 68763 | 6 | 3442 |
-| `143.88.8.12` | 68314 | 6 | 3418 |
-| `143.88.5.14` | 63208 | 7 | 3164 |
-| `143.88.1.18` | 1769 | 23 | 99 |
-| `143.88.6.11` | 1612 | 23 | 88 |
-| `143.88.12.12` | 1463 | 23 | 83 |
-| `143.88.10.12` | 1138 | 23 | 67 |
-| `143.88.11.10` | 1197 | 8 | 63 |
-
-**What this baseline cannot do, by construction.** Windows are generated
-independently, so nothing links one 20-flow window to the next or one address
-pair to another: a scan across many destinations is many unrelated series, and
-the ~20-minute burst cycle survives only where it fits inside a window. STAN
-conditions every flow on the host's preceding flows; that difference is the
-comparison. The five small traces give NetShare 63-99 series, which is thin for
-a GAN — check them for near-copies of real windows before reading their scores
-as fidelity.
-
-**Training length is a step budget, not epochs.** A DoppelGANger epoch is one
-pass over the series in whole batches — 1 step for a 63-series trace, 34 for a
-3,418-series one — so `NS_STEPS` sets each trace's epochs to match. Batch size
-is `min(100, series)`: DoppelGANger's loader drops the last partial batch, so at
-NetShare's default of 100 the five small traces trained on nothing at all. On
-`143.88.11.10` at 1,000 steps NetShare reproduces the real top destinations and
-ports (53/138/137/445) and 1,150 of 1,197 flows, but drops `Defense Evasion`.
-On an M3 laptop, CPU only, 1,000 steps take ~7 minutes (three `sample_len`
-models each), so the default 10,000 steps is roughly 70 minutes per trace.
-
-**Flow count is not matched.** NetShare generates as many series as it trained
-on, each with a generated length, and trims flows outside the real time range.
-Upstream it also drops a generated series whose key repeats an earlier one —
-right for five-tuples, wrong for a key carrying a synthetic window index, where
-it discarded ~30% of the output. `setup_netshare_env.sh` patches that into an
-opt-out (`NETSHARE_KEEP_DUPLICATE_KEYS`), which the driver sets.
-`build/traces_netshare/manifest.json` records generated and real counts side by
-side.
-
-**Environment.** Export and import run in STAN's env and never import NetShare.
-Training runs in a separate conda env (`baselines/setup_netshare_env.sh`, sources
-cloned into `build/vendor/` at a pinned commit): NetShare pins `gensim==3.8.3`,
-`annoy==1.17.1` and `config_io==0.4.0`. gensim 3.8.3 does not install from pip
-on a current toolchain; the script builds it from a one-line-patched sdist
-against numpy 1.23.5 / Cython < 3 and pins scipy 1.10.1 (see the script for
-why). Tested on macOS arm64. It uses CUDA when present and CPU otherwise; it
-cannot use Apple's GPU.
+The NetShare GAN baseline lives in its own folder, [`../netshare/`](../netshare/README.md).
+It reads the traces from `make traces` (`build/traces/`) and writes twins in the
+same canonical schema, so they compare directly against `build/traces_synth/`.
 
 ---
 

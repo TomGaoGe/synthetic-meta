@@ -4,13 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Capstone research on synthetic network traffic. Four independent top-level directories:
+Capstone research on synthetic network traffic. Five independent top-level directories:
 
 | Dir | Purpose |
 |---|---|
 | `arm/`, `x86/` | Two ports of a three-VM routed virtual network lab with Zeek capture on the router — the **data-producing** side |
 | `gan/` | UWF Zeek dataset landing zone: `get_data.sh` + a schema data dictionary in its README |
 | `stan/` | STAN synthesizer pipeline (preprocess → train → generate) — the **data-synthesizing** side |
+| `netshare/` | NetShare GAN baseline: twins of STAN's per-anchor traces, for comparison |
 
 Each is self-contained with its own `Makefile`; there is no root Makefile.
 
@@ -157,6 +158,21 @@ Key structure — see `stan/README.md` for the full data-format spec:
 - **Artifacts** — `build/prepared/<tag>/` (train.csv + encoding.json), `build/runs/<tag>/` (checkpoints + train_loss.csv), `build/generated/<tag>.parquet`. Both `stan/data/` and `stan/build/` are gitignored.
 
 Reference checkout of the original research code lives outside this repo at `../stan` — not a dependency, and not kept in sync.
+
+## NetShare baseline (`netshare/`)
+
+Generates NetShare (DoppelGANger) twins of STAN's per-anchor traces so the two synthesizers compare on identical inputs. Shares no code with `stan/`; the interface is the trace files in `stan/build/traces` and the canonical schema.
+
+```bash
+make env       # once: NetShare's own conda env (pins gensim 3.8.3; built from a patched sdist)
+make export    # ../stan/build/traces -> build/inputs/<anchor>/
+make train     # local; or `make bundle` + aws_run.sh on EC2
+make import    # -> build/twins/<anchor>.parquet
+```
+
+- `bridge.py` (pandas only) does export/import; `driver.py` runs inside NetShare's env. Never import one from the other.
+- Series key is (dst_ip, 20-flow window) with the label as a series column; the anchor source IP is restored on import, not generated. `netshare/README.md` explains why the default five-tuple key fails on Zeek logs.
+- Training length is a step budget; batch = min(100, series) because DoppelGANger's loader drops partial batches.
 
 ## Prerequisites
 

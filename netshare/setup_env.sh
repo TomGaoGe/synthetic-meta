@@ -3,8 +3,8 @@
 # gensim==3.8.3, annoy==1.17.1 and config_io==0.4.0, and needs its fork of
 # SDMetrics for picking the best model.
 #
-#   bash baselines/setup_netshare_env.sh            # env name: netshare
-#   NETSHARE_ENV=ns bash baselines/setup_netshare_env.sh
+#   bash setup_env.sh                    # env name: netshare
+#   NETSHARE_ENV=ns bash setup_env.sh
 #
 # Sources are cloned into build/vendor/ (gitignored). Tested on macOS arm64
 # (Python 3.9); the same steps apply on Linux x86_64.
@@ -18,8 +18,8 @@
 set -euo pipefail
 
 ENV_NAME="${NETSHARE_ENV:-netshare}"
-STAN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VENDOR="$STAN_ROOT/build/vendor"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VENDOR="$ROOT/build/vendor"
 NETSHARE_REF="af02603"      # the commit this glue was written against
 GENSIM_VERSION="3.8.3"
 

@@ -1,8 +1,9 @@
-"""NetShare as a sequence-aware GAN baseline for the per-anchor traces.
+"""Bridge between STAN's per-anchor traces and NetShare.
 
-    build/traces/<anchor>.parquet --[export]--> build/netshare/<anchor>/{raw.csv, config.json}
-                                  --[driver, NetShare's own env]--> work/post_processed_data/syn_df*.csv
-                                  --[import]--> build/traces_netshare/<anchor>.parquet
+    ../stan/build/traces/<anchor>.parquet
+        --[python bridge.py export]--> build/inputs/<anchor>/{raw.csv, config.json}
+        --[driver.py, NetShare's own env]--> build/inputs/<anchor>/work/post_processed_data/syn_df*.csv
+        --[python bridge.py import]--> build/twins/<anchor>.parquet + manifest.json
 
 NetShare (SIGCOMM '22, github.com/netsharecmu/NetShare) is a DoppelGANger
 time-series GAN: it groups rows by the ``metadata`` columns and learns each
@@ -26,15 +27,18 @@ grouping is therefore the modelling decision, and the one made here is:
   32-bit address only lets it get it wrong. Export drops ``srcip`` and import
   writes the anchor back.
 
-Output is the canonical flow frame, like ``build/traces_synth``, so the same
-comparisons apply. Flow count is *not* matched: NetShare generates as many
+Output is STAN's canonical flow frame, like ``stan/build/traces_synth``, so the
+same comparisons apply. Flow count is *not* matched: NetShare generates as many
 series as it trained on, each with a generated length, and drops generated
 series whose key repeats an earlier one. The manifest records the count.
 
-This module runs in the STAN environment and never imports NetShare; the
-driver (``baselines/netshare_driver.py``) runs in NetShare's.
+This script needs only pandas, numpy and pyarrow, and imports neither NetShare
+nor ``stanlab``: the few things it shares with STAN (the canonical columns, the
+benign label, the trace manifest, the port-only baseline) are restated below.
+``driver.py`` is the half that runs in NetShare's environment.
 """
 
+import argparse
 import ipaddress
 import json
 import logging
@@ -44,11 +48,37 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from stanlab.encoding import BENIGN, CANONICAL_COLUMNS
-from stanlab.paths import resolve
-from stanlab.traces import MANIFEST, _port_only_accuracy
-
 logger = logging.getLogger(__name__)
+
+ROOT = Path(__file__).resolve().parent
+TRACES_DIR = ROOT.parent / "stan" / "build" / "traces"   # STAN's `make traces` output
+INPUTS_DIR = ROOT / "build" / "inputs"
+TWINS_DIR = ROOT / "build" / "twins"
+
+# Shared with STAN (stan/stanlab/encoding.py, stan/stanlab/traces.py). Restated
+# rather than imported so this folder stands alone; they are a file format.
+CANONICAL_COLUMNS = ["ts", "src_ip", "dst_ip", "src_port", "dst_port", "proto",
+                     "duration", "bytes", "pkts", "label"]
+BENIGN = "none"
+MANIFEST = "manifest.json"
+
+
+def port_only_accuracy(trace):
+    """Accuracy of a majority-class-per-``dst_port`` lookup on the whole trace.
+
+    The same generous baseline STAN's manifests record: what a trivial rule
+    already scores, so a generated trace that breaks the port-label link shows.
+    """
+    y = trace["label"].ne(BENIGN)
+    if y.nunique() < 2:
+        return None
+    rule = y.groupby(trace["dst_port"]).agg(lambda s: bool(s.mean() >= 0.5))
+    return round(float((trace["dst_port"].map(rule) == y).mean()), 4)
+
+
+def resolve(path):
+    path = Path(path)
+    return path if path.is_absolute() else (Path.cwd() / path)
 
 RAW_CSV = "raw.csv"
 CONFIG_JSON = "config.json"
@@ -228,11 +258,11 @@ def _switches(trace):
     return int((y.diff().abs() == 1).sum())
 
 
-def import_(traces_dir, netshare_dir, out_dir, anchors=None):
+def import_(traces_dir, inputs_dir, out_dir, anchors=None):
     """Read each finished NetShare run back as a canonical twin."""
-    traces_dir, netshare_dir, out_dir = map(resolve, (traces_dir, netshare_dir, out_dir))
+    traces_dir, inputs_dir, out_dir = map(resolve, (traces_dir, inputs_dir, out_dir))
     real = {e["anchor_ip"]: e for e in json.loads((traces_dir / MANIFEST).read_text())["traces"]}
-    exported = json.loads((netshare_dir / "export.json").read_text())
+    exported = json.loads((inputs_dir / "export.json").read_text())
     out_dir.mkdir(parents=True, exist_ok=True)
 
     done, missing = [], []
@@ -240,9 +270,9 @@ def import_(traces_dir, netshare_dir, out_dir, anchors=None):
         anchor = item["anchor_ip"]
         if anchors and anchor not in anchors:
             continue
-        # By anchor under netshare_dir, not the recorded path: the folders may
+        # By anchor under inputs_dir, not the recorded path: the folders may
         # have been trained elsewhere and copied back.
-        folder = netshare_dir / anchor
+        folder = inputs_dir / anchor
         csv = _latest_syn_csv(folder / WORK_DIR)
         if csv is None:
             missing.append(anchor)
@@ -260,7 +290,7 @@ def import_(traces_dir, netshare_dir, out_dir, anchors=None):
             "tactics": synth.loc[synth["label"].ne(BENIGN), "label"].value_counts().to_dict(),
             "switches": _switches(synth),
             "span_hours": round(float(synth["ts"].max() - synth["ts"].min()) / 3600, 2) if len(synth) else 0.0,
-            "port_only_accuracy": _port_only_accuracy(synth),
+            "port_only_accuracy": port_only_accuracy(synth),
             "window": exported["window"], "steps": exported.get("steps"),
             "epochs": item["epochs"],
             "real": {k: entry[k] for k in ("attack_week", "flows", "benign_pct",
@@ -277,3 +307,34 @@ def import_(traces_dir, netshare_dir, out_dir, anchors=None):
         "traces": done, "missing": missing,
     }, indent=2, default=str))
     return done
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="STAN traces <-> NetShare.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("export", help="Traces -> build/inputs/<anchor>/{raw.csv, config.json}")
+    p.add_argument("--traces", default=TRACES_DIR, help="STAN traces directory (default: %(default)s)")
+    p.add_argument("--out", default=INPUTS_DIR, help="Output directory (default: %(default)s)")
+    p.add_argument("--anchor", dest="anchors", action="append", help="Restrict to this anchor IP")
+    p.add_argument("--window", type=int, default=20,
+                   help="Flows per NetShare series; a multiple of 10 (default: 20)")
+    p.add_argument("--steps", type=int, default=10_000,
+                   help="Gradient steps per trace; epochs = steps / batches (default: 10000)")
+
+    p = sub.add_parser("import", help="NetShare output -> build/twins/<anchor>.parquet")
+    p.add_argument("--traces", default=TRACES_DIR, help="STAN traces directory (default: %(default)s)")
+    p.add_argument("--inputs", default=INPUTS_DIR, help="Exported inputs + work (default: %(default)s)")
+    p.add_argument("--out", default=TWINS_DIR, help="Output directory (default: %(default)s)")
+    p.add_argument("--anchor", dest="anchors", action="append", help="Restrict to this anchor IP")
+
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s")
+    if args.command == "export":
+        export(args.traces, args.out, window=args.window, steps=args.steps, anchors=args.anchors)
+    else:
+        import_(args.traces, args.inputs, args.out, anchors=args.anchors)
+
+
+if __name__ == "__main__":
+    main()

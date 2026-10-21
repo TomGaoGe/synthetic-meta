@@ -1,0 +1,124 @@
+# NetShare baseline
+
+[NetShare](https://github.com/netsharecmu/NetShare) (SIGCOMM '22) is the
+sequence-aware GAN compared against STAN: a DoppelGANger time-series GAN that
+groups rows by a key and learns each group as one series. Only rows inside a
+group depend on each other, so the key is the modelling decision.
+
+This folder takes STAN's per-anchor traces (`../stan/build/traces`, from
+`make traces` in `stan/`) and produces NetShare twins of them in the same
+canonical schema, so the two generators compare directly. It shares no code
+with `stan/`; the trace files are the interface.
+
+| file | runs in | does |
+|---|---|---|
+| `bridge.py` | any env with pandas/numpy/pyarrow (STAN's works) | `export`: traces -> NetShare inputs + config; `import`: NetShare output -> canonical twins |
+| `driver.py` | NetShare's env | train + generate, one run per exported trace folder |
+| `setup_env.sh` | — | build NetShare's conda env; clones NetShare + SDMetrics into `build/vendor/` |
+| `aws_run.sh` | a fresh Linux box | Miniforge + env + parallel workers + pack results |
+| `tests/test_bridge.py` | any env | round-trip and config checks; no NetShare needed |
+
+## Running locally
+
+```bash
+make env                      # once: NetShare's conda env (NETSHARE_ENV=netshare)
+make export                   # ../stan/build/traces -> build/inputs/<anchor>/{raw.csv, config.json} (STEPS=10000)
+make train                    # train + generate in NetShare's env
+make import                   # -> build/twins/<anchor>.parquet + manifest.json
+make test
+```
+
+On an M3 laptop, CPU only, a large trace takes ~95 minutes at the default
+10,000 steps and a small one ~70; all nine one after another is ~12 hours.
+
+## Running on EC2
+
+```bash
+make export && make bundle    # -> build/bundle.tgz (~6 MB)
+scp -i key.pem build/bundle.tgz ubuntu@<ip>:~
+ssh -i key.pem ubuntu@<ip>
+  tar xzf bundle.tgz && cd netshare
+  tmux new -s ns
+  PARALLEL=9 bash aws_run.sh 2>&1 | tee run.log      # -> build/results.tgz
+scp -i key.pem ubuntu@<ip>:~/netshare/build/results.tgz build/
+tar xzf build/results.tgz && make import
+```
+
+`aws_run.sh` installs Miniforge and NetShare's env, deals traces out
+largest-first to `PARALLEL` workers with `nproc / PARALLEL` threads each, skips
+traces that already have output (so a rerun resumes), and packs only the
+synthetic CSVs and logs. A g4dn.xlarge (1 GPU, `PARALLEL=2`) or a c7i.8xlarge
+(32 vCPU, `PARALLEL=9`) both finish in a few hours for a few dollars; the
+October 2026 run took 1.7-3.5 h per trace. Terminate the instance afterwards.
+
+## Design
+
+**Key = (dst_ip, window of 20 flows); the source is always the anchor** and is
+written back on import rather than generated. NetShare's default five-tuple
+does not work on Zeek conn logs: every connection has a fresh source port, so
+93-97% of five-tuple series are one flow long and the GAN becomes a row-by-row
+generator. Keying on the destination makes each series a conversation — port,
+protocol, volume and the **label** are series columns, so e.g. SMB recon
+followed by a 4848 brute force is learnable. Destinations alone give a host
+~6-23 series, too few samples for a GAN, so each destination's flows are cut
+into windows (`WINDOW`, a multiple of 10 because of NetShare's `sample_len`);
+the window index joins the key on export and is dropped on import.
+
+| anchor | flows | destinations | series (windows of 20) |
+|---|---|---|---|
+| `143.88.7.11` | 87442 | 6 | 4375 |
+| `143.88.9.12` | 68763 | 6 | 3442 |
+| `143.88.8.12` | 68314 | 6 | 3418 |
+| `143.88.5.14` | 63208 | 7 | 3164 |
+| `143.88.1.18` | 1769 | 23 | 99 |
+| `143.88.6.11` | 1612 | 23 | 88 |
+| `143.88.12.12` | 1463 | 23 | 83 |
+| `143.88.10.12` | 1138 | 23 | 67 |
+| `143.88.11.10` | 1197 | 8 | 63 |
+
+**What this baseline cannot do, by construction.** Windows are generated
+independently, so nothing links one 20-flow window to the next or one
+destination to another: a scan across many destinations is many unrelated
+series, and the ~20-minute burst cycle survives only where it fits inside a
+window. STAN conditions every flow on the host's preceding flows; that
+difference is the comparison. The five small traces give NetShare 63-99 series,
+which is thin for a GAN — check them for near-copies of real windows before
+reading their scores as fidelity.
+
+**Training length is a step budget, not epochs.** A DoppelGANger epoch is one
+pass over the series in whole batches — 1 step for a 63-series trace, 34 for a
+3,418-series one — so `STEPS` sets each trace's epochs to match. Batch size is
+`min(100, series)`: DoppelGANger's loader drops the last partial batch, so at
+NetShare's default of 100 the five small traces trained on nothing at all.
+
+**Flow count is not matched.** NetShare generates as many series as it trained
+on, each with a generated length, and trims flows outside the real time range.
+Upstream it also drops a generated series whose key repeats an earlier one —
+right for five-tuples, wrong for a key carrying a synthetic window index, where
+it discarded ~30% of the output. `setup_env.sh` patches that into an opt-out
+(`NETSHARE_KEEP_DUPLICATE_KEYS`), which the driver sets. `build/twins/manifest.json`
+records generated and real counts side by side.
+
+**Exports are portable.** The driver resolves each trace folder by anchor under
+the root it is given and rewrites the config to that folder's `raw.csv`, so an
+export made on one machine trains on another; import likewise finds output by
+anchor under `build/inputs`.
+
+## Environment
+
+NetShare pins `gensim==3.8.3`, `annoy==1.17.1` and `config_io==0.4.0`, so it
+gets its own conda env. gensim 3.8.3 does not install from pip on a current
+toolchain; `setup_env.sh` builds it from a one-line-patched sdist against numpy
+1.23.5 / Cython < 3 and pins scipy 1.10.1 (the script says why). NetShare is
+cloned at a pinned commit (`af02603`). Tested on macOS arm64 and on
+the EC2 Linux x86_64 run. It uses CUDA when present and CPU otherwise; it cannot use Apple's GPU.
+
+## Layout
+
+```
+build/                 (gitignored)
+  inputs/<anchor>/     raw.csv, config.json; work/ = NetShare's work folder
+  inputs/export.json   what was exported, with window and step budget
+  twins/               <anchor>.parquet + manifest.json (canonical schema)
+  vendor/              NetShare, SDMetrics_timeseries, patched gensim sdist
+```

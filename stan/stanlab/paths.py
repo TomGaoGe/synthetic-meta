@@ -16,8 +16,6 @@ GENERATED_DIR = BUILD_DIR / "generated"
 FIGURES_DIR = BUILD_DIR / "figures"
 TRACES_DIR = BUILD_DIR / "traces"
 SYNTH_TRACES_DIR = BUILD_DIR / "traces_synth"
-NETSHARE_DIR = BUILD_DIR / "netshare"            # NetShare inputs + work folders
-NETSHARE_TRACES_DIR = BUILD_DIR / "traces_netshare"
 
 # Filenames written into a prepared/ or run/ directory.
 TRAIN_CSV = "train.csv"

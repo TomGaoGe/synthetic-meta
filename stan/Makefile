@@ -56,34 +56,6 @@ traces: ## Build one interleaved benign/attack trace per anchor host
 synth-traces: ## Train per-anchor models and generate a synthetic twin of each trace (EPOCHS=, ROW_BUDGET=)
 	@$(STANLAB) synth-traces $(if $(EPOCHS),--epochs $(EPOCHS),) $(if $(ROW_BUDGET),--row-budget $(ROW_BUDGET),)
 
-# ── NetShare baseline ─────────────────────────────────────────────────────────
-# Export and import run in STAN's env; training runs in NetShare's own conda env.
-NETSHARE_ENV ?= netshare
-NS_WINDOW    ?= 20
-NS_STEPS     ?= 10000
-
-.PHONY: netshare-env
-netshare-env: ## Create NetShare's conda env (NETSHARE_ENV=); Linux x86_64 recommended
-	@NETSHARE_ENV=$(NETSHARE_ENV) bash baselines/setup_netshare_env.sh
-
-.PHONY: netshare-export
-netshare-export: ## Traces -> NetShare inputs in build/netshare (NS_WINDOW=, NS_STEPS=)
-	@$(STANLAB) netshare-export --window $(NS_WINDOW) --steps $(NS_STEPS)
-
-.PHONY: netshare-bundle
-netshare-bundle: ## Pack baselines/ + build/netshare for a remote box (-> build/netshare-bundle.tgz)
-	@tar czf build/netshare-bundle.tgz --exclude='*/work' --exclude='config.resolved.json' \
-		-C .. stan/baselines stan/build/netshare
-	@echo "[OK]    build/netshare-bundle.tgz ($$(du -h build/netshare-bundle.tgz | cut -f1)); on the box: tar xzf ... && cd stan && bash baselines/aws_run.sh"
-
-.PHONY: netshare-train
-netshare-train: ## Train + generate every exported trace in NetShare's env
-	@conda run -n $(NETSHARE_ENV) --no-capture-output python baselines/netshare_driver.py --all build/netshare
-
-.PHONY: netshare-import
-netshare-import: ## NetShare output -> canonical twins in build/traces_netshare
-	@$(STANLAB) netshare-import
-
 .PHONY: all
 all: preprocess train generate visualize ## Run the full pipeline end to end
 
@@ -94,5 +66,5 @@ test: ## Run the encoding / windowing round-trip checks
 
 .PHONY: clean
 clean: ## Delete build artifacts (keeps downloaded data)
-	@rm -rf build/prepared build/runs build/generated build/figures build/traces build/traces_synth build/netshare build/traces_netshare
+	@rm -rf build/prepared build/runs build/generated build/figures build/traces build/traces_synth
 	@echo "[OK]    Cleaned build/"
