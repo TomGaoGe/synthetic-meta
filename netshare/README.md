@@ -104,6 +104,72 @@ the root it is given and rewrites the config to that folder's `raw.csv`, so an
 export made on one machine trains on another; import likewise finds output by
 anchor under `build/inputs`.
 
+## Results: NetShare vs STAN
+
+One run of each on the nine traces (NetShare at 10,000 steps on EC2; STAN twins
+from `stan/build/traces_synth`, row budget 350k, no attack memory). One seed
+per generator, so a few points on any single metric are noise; the label-port,
+tactic and switching gaps below are not.
+
+**Detector utility does not separate them.** A gradient-boosted classifier
+trained on each twin and scored (PR-AUC) on the second half of the real trace:
+
+| trained on | with dst_port | without dst_port |
+|---|---|---|
+| real (first half) | 0.993 | 0.992 |
+| STAN twin | 0.990 | 0.987 |
+| NetShare twin | 0.977 | 0.971 |
+
+Attack and benign flows on UWF separate on volume alone, so the task saturates
+— the same finding as `x86/ml` on the lab data. The choice therefore rests on
+fidelity:
+
+| property | STAN | NetShare | better |
+|---|---|---|---|
+| benign/attack share | off 3-38 pts on DNS-loop hosts | within 0.4-3.7 pts on all 9 | NetShare |
+| **label stays with its traffic** | port-only acc. 99.7% (real 100%) | 66-84%; on `143.88.8.12` half of 4848 flows labelled benign, 23% of DNS labelled attack | **STAN** |
+| rare tactics | all kept (bar 3 C2 flows on one host) | large hosts keep 2 of 4-5 | STAN |
+| per-column distributions | closer on dst_port, bytes | closer on label, dst_ip, duration | mixed |
+| benign<->attack switches | ~real (1,309 vs 1,354 on `143.88.8.12`) | 10-20x too many | STAN |
+| ~20-min, ~7-flow burst rhythm | bursts late (~40 min) and fragmented | median gap right, but bursts merge into 34-60-flow blocks | neither |
+| DNS loop pace (real 30 s) | 24-45 s, run-to-run variance | 13-18 s, consistently ~2x fast | neither |
+| timeline span | 270-628 h vs real 336-363 | matches — partly by construction (trimmed to the real range) | NetShare |
+| flow count | exact (an input) | 86-100% of real | STAN |
+| copying on small traces | `143.88.10.12`: 62% of flows match a real one | 47% | both poor |
+| cost | ~20 min/host, laptop CPU | 1.7-3.5 h/host on EC2; fragile env | STAN |
+| privacy | none built in | differential privacy available (not used here) | NetShare |
+
+**Why NetShare loses the label.** Ports are word2vec embeddings and the label is
+a separate categorical in each time step; the GAN matches each column's
+distribution without tying them together. Its windows are also generated
+independently, which is why attack and benign interleave far more often than
+in any real trace.
+
+### When to use which
+
+- **STAN — when labels must mean something:** training or evaluating a
+  detector, augmenting attack classes, rare tactics, per-host detection (a
+  host's flows are one sequence), or when length / start time must be chosen.
+  Also the cheap option.
+- **NetShare — when aggregate statistics matter, not individual flows:** class
+  mix and per-column distributions for capacity planning, dashboards, or
+  telemetry testing; privacy-preserving sharing via its DP mode; traffic that
+  is many independent conversations (a server or gateway) rather than one
+  host's story.
+- **Neither:** burst-timing studies; traces of ~1-2k flows (both copy); judging
+  detector difficulty on UWF (saturated).
+
+### Next iteration: put the label in the key
+
+Only 4.8% of real windows mix benign and attack (on the four large traces 3-5%;
+on the small ones up to 72%, which is where it costs). Keying series on
+`(dst_ip, label, window)` makes every series single-class, so DoppelGANger
+generates the label once as metadata and conditions every flow in the series on
+it — the coupling the current run lacks. Rare tactics become their own series
+too. The price is within-window class switching, which this baseline does not
+model across windows anyway. The October run's checkpoints stayed on EC2 (only
+synthetic CSVs came back), so this is a fresh run, ~2-4 h on the same setup.
+
 ## Environment
 
 NetShare pins `gensim==3.8.3`, `annoy==1.17.1` and `config_io==0.4.0`, so it
