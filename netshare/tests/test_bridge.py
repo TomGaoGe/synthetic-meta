@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from bridge import (CANONICAL_COLUMNS, batch_size_for, build_config,  # noqa: E402
                     epochs_for, from_netshare_frame, port_only_accuracy,
-                    to_netshare_frame)
+                    series_key, to_netshare_frame)
 
 ANCHOR = "10.1.2.3"
 LABELS = ["none", "Credential Access", "Reconnaissance"]
@@ -57,8 +57,13 @@ def test_round_trip():
     check("ts round-trips to the microsecond", np.allclose(back["ts"], ref["ts"], atol=1e-6))
     check("duration round-trips", np.allclose(back["duration"], ref["duration"]))
     check("output has exactly the canonical columns", list(back.columns) == CANONICAL_COLUMNS)
-    sizes = frame.groupby(["dstip", "win"]).size()
+    sizes = frame.groupby(series_key()).size()
     check("no series is longer than the window", int(sizes.max()) <= 20, str(sizes.max()))
+    check("every series is a single class (label is in the key)",
+          int(frame.groupby(series_key())["label"].nunique().max()) == 1)
+    old = to_netshare_frame(flows, window=20, anchor=ANCHOR, label_in_key=False)
+    check("the old layout mixes classes within a series",
+          int(old.groupby(series_key(False))["label"].nunique().max()) > 1)
 
 
 def test_config():
@@ -68,8 +73,16 @@ def test_config():
     pre = config["pre_post_processor"]["config"]
     ts_cols = {c["column"] for c in pre["timeseries"]}
     meta_cols = {c["column"] for c in pre["metadata"]}
-    check("label and ports are series columns, not metadata", {"label", "srcport", "dstport"} <= ts_cols)
-    check("the anchor is not generated", "srcip" not in frame and meta_cols == {"dstip", "win"})
+    check("the label is metadata, generated once per series",
+          "label" in meta_cols and "label" not in ts_cols)
+    check("ports stay series columns", {"srcport", "dstport"} <= ts_cols)
+    enc = {c["column"]: c.get("encoding") for c in pre["timeseries"]}
+    check("a small destination-port vocabulary is one-hot, source ports word2vec",
+          enc["dstport"] == "categorical" and enc["srcport"] == "word2vec_port", str(enc))
+    check("the anchor is not generated", "srcip" not in frame and meta_cols == set(series_key()))
+    old = build_config("/tmp/raw.csv", frame, window=20, epochs=1, label_in_key=False)
+    old_ts = {c["column"] for c in old["pre_post_processor"]["config"]["timeseries"]}
+    check("label_in_key=False restores the per-flow label column", "label" in old_ts)
     check("a small trace gets a batch it can fill (the loader drops partial batches)",
           batch_size_for(63) == 63 and batch_size_for(4375) == 100)
     check("step budget counts whole batches: 1/epoch -> 10000 epochs, 43/epoch -> 233",

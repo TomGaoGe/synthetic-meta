@@ -20,8 +20,13 @@ grouping is therefore the modelling decision, and the one made here is:
   pair alone a host has ~23 series, far too few samples for a GAN; windowing is
   what STAN's own sliding window does for it. The window index joins the key
   on export and is dropped on import; windows are generated independently.
-* **The label is a series column**, not metadata, so tactic changes within a
-  conversation are learnable.
+* **The label is part of the key** (default), so every series is one class and
+  DoppelGANger generates the label once, as metadata, and conditions every flow
+  in the series on it. The first run kept the label as a per-flow series
+  column; the GAN then matched each column's marginals without tying label to
+  port (half of a host's 4848 brute-force came out labelled benign). Only 4.8%
+  of real 20-flow windows mix classes. ``label_in_key=False`` restores the old
+  layout for reproducing that run.
 * **The anchor is not generated.** Traces are built with ``anchor_mode=source``,
   so every flow's source is the anchor host; asking the GAN to learn a constant
   32-bit address only lets it get it wrong. Export drops ``srcip`` and import
@@ -84,6 +89,12 @@ RAW_CSV = "raw.csv"
 CONFIG_JSON = "config.json"
 WORK_DIR = "work"
 
+#: Destination ports with at most this many distinct values are one-hot
+#: (categorical) rather than word2vec. Every trace here uses 6-10; word2vec
+#: snaps a generated 10-d vector to the nearest known port, which in the
+#: first runs left port unrelated to the series' label and destination.
+MAX_CATEGORICAL_PORTS = 64
+
 #: NetShare's DoppelGANger trains one model per value here and keeps the best;
 #: ``window`` must be a multiple of every one of them.
 SAMPLE_LEN = (1, 5, 10)
@@ -120,17 +131,19 @@ def _int_to_ip(series):
     return ints.map(lambda i: str(ipaddress.IPv4Address(int(i))))
 
 
-def to_netshare_frame(trace, window, anchor):
+def to_netshare_frame(trace, window, anchor, label_in_key=True):
     """Canonical trace -> NetShare's netflow CSV layout, with window ids.
 
     Every flow must originate at ``anchor``; the source column is dropped.
+    Windows are cut per destination, and per label too when ``label_in_key``.
     """
     df = trace.sort_values("ts", kind="stable").reset_index(drop=True)
     others = df["src_ip"].astype(str) != anchor
     if others.any():
         raise ValueError(f"{int(others.sum())} flows do not originate at the anchor {anchor}; "
                          f"NetShare export expects traces built with anchor_mode=source.")
-    win = df.groupby("dst_ip", sort=False).cumcount() // window
+    by = ["dst_ip", "label"] if label_in_key else ["dst_ip"]
+    win = df.groupby(by, sort=False).cumcount() // window
     return pd.DataFrame({
         "dstip": _ip_to_int(df["dst_ip"]),
         "win": win.astype("int64"),
@@ -166,9 +179,35 @@ def from_netshare_frame(syn, anchor):
             .reset_index(drop=True)[CANONICAL_COLUMNS])
 
 
-def build_config(raw_csv, frame, window, epochs, batch_size=BATCH_SIZE):
+def series_key(label_in_key=True):
+    """The columns NetShare groups series by (its ``metadata``)."""
+    return ["dstip", "label", "win"] if label_in_key else ["dstip", "win"]
+
+
+def build_config(raw_csv, frame, window, epochs, batch_size=BATCH_SIZE, label_in_key=True):
     """NetShare config for one trace; everything not set here is its default."""
     win_bits = max(1, math.ceil(math.log2(int(frame["win"].max()) + 1)))
+    label = {"column": "label", "type": "string", "encoding": "categorical"}
+    metadata = [
+        {"column": "dstip", "type": "integer", "encoding": "bit",
+         "n_bits": 32, "categorical_mapping": False},
+        {"column": "win", "type": "integer", "encoding": "bit",
+         "n_bits": win_bits, "categorical_mapping": False},
+    ]
+    timeseries = [
+        {"column": "srcport", "type": "integer", "encoding": "word2vec_port"},
+        ({"column": "dstport", "type": "integer", "encoding": "categorical"}
+         if frame["dstport"].nunique() <= MAX_CATEGORICAL_PORTS else
+         {"column": "dstport", "type": "integer", "encoding": "word2vec_port"}),
+        {"column": "proto", "type": "string", "encoding": "categorical"},
+        {"column": "td", "type": "float", "normalization": "ZERO_ONE", "log1p_norm": True},
+        {"column": "pkt", "type": "float", "normalization": "ZERO_ONE", "log1p_norm": True},
+        {"column": "byt", "type": "float", "normalization": "ZERO_ONE", "log1p_norm": True},
+    ]
+    if label_in_key:
+        metadata.insert(1, label)    # generated once per series; flows conditioned on it
+    else:
+        timeseries.append(label)     # the first run's layout: a per-flow column
     return {
         "global_config": {
             "original_data_file": str(raw_csv),
@@ -188,21 +227,8 @@ def build_config(raw_csv, frame, window, epochs, batch_size=BATCH_SIZE):
                               "encoding": "interarrival", "normalization": "ZERO_ONE"},
                 "word2vec": {"vec_size": 10, "model_name": "word2vec_vecSize",
                              "annoy_n_trees": 100, "pretrain_model_path": None},
-                "metadata": [
-                    {"column": "dstip", "type": "integer", "encoding": "bit",
-                     "n_bits": 32, "categorical_mapping": False},
-                    {"column": "win", "type": "integer", "encoding": "bit",
-                     "n_bits": win_bits, "categorical_mapping": False},
-                ],
-                "timeseries": [
-                    {"column": "srcport", "type": "integer", "encoding": "word2vec_port"},
-                    {"column": "dstport", "type": "integer", "encoding": "word2vec_port"},
-                    {"column": "proto", "type": "string", "encoding": "categorical"},
-                    {"column": "td", "type": "float", "normalization": "ZERO_ONE", "log1p_norm": True},
-                    {"column": "pkt", "type": "float", "normalization": "ZERO_ONE", "log1p_norm": True},
-                    {"column": "byt", "type": "float", "normalization": "ZERO_ONE", "log1p_norm": True},
-                    {"column": "label", "type": "string", "encoding": "categorical"},
-                ],
+                "metadata": metadata,
+                "timeseries": timeseries,
             },
         },
         "model": {
@@ -215,7 +241,7 @@ def build_config(raw_csv, frame, window, epochs, batch_size=BATCH_SIZE):
     }
 
 
-def export(traces_dir, out_dir, window=20, steps=10_000, anchors=None):
+def export(traces_dir, out_dir, window=20, steps=10_000, anchors=None, label_in_key=True):
     """Write one NetShare input folder per trace, each trained for ~``steps`` steps."""
     if any(window % n for n in SAMPLE_LEN):
         raise SystemExit(f"--window must be a multiple of {SAMPLE_LEN}; got {window}.")
@@ -228,14 +254,15 @@ def export(traces_dir, out_dir, window=20, steps=10_000, anchors=None):
     written = []
     for entry in entries:
         anchor = entry["anchor_ip"]
-        frame = to_netshare_frame(pd.read_parquet(traces_dir / entry["file"]), window, anchor)
+        frame = to_netshare_frame(pd.read_parquet(traces_dir / entry["file"]), window, anchor,
+                                  label_in_key=label_in_key)
         folder = out_dir / anchor
         folder.mkdir(parents=True, exist_ok=True)
         frame.to_csv(folder / RAW_CSV, index=False)
-        n_series = int(frame.groupby(["dstip", "win"]).ngroups)
+        n_series = int(frame.groupby(series_key(label_in_key)).ngroups)
         epochs = epochs_for(n_series, steps)
         config = build_config((folder / RAW_CSV).resolve(), frame, window, epochs,
-                              batch_size=batch_size_for(n_series))
+                              batch_size=batch_size_for(n_series), label_in_key=label_in_key)
         (folder / CONFIG_JSON).write_text(json.dumps(config, indent=2))
         logger.info("%-14s %6d flows -> %5d series of <= %d (%d destinations), %d epochs -> %s",
                     anchor, len(frame), n_series, window, frame["dstip"].nunique(), epochs, folder)
@@ -243,7 +270,7 @@ def export(traces_dir, out_dir, window=20, steps=10_000, anchors=None):
                         "series": n_series, "window": window, "epochs": epochs})
     (out_dir / "export.json").write_text(json.dumps(
         {"source_manifest": str(traces_dir / MANIFEST), "window": window,
-         "steps": steps, "traces": written}, indent=2))
+         "steps": steps, "label_in_key": label_in_key, "traces": written}, indent=2))
     return written
 
 
@@ -292,6 +319,7 @@ def import_(traces_dir, inputs_dir, out_dir, anchors=None):
             "span_hours": round(float(synth["ts"].max() - synth["ts"].min()) / 3600, 2) if len(synth) else 0.0,
             "port_only_accuracy": port_only_accuracy(synth),
             "window": exported["window"], "steps": exported.get("steps"),
+            "label_in_key": exported.get("label_in_key", False),
             "epochs": item["epochs"],
             "real": {k: entry[k] for k in ("attack_week", "flows", "benign_pct",
                                            "span_hours", "port_only_accuracy")},
@@ -301,7 +329,8 @@ def import_(traces_dir, inputs_dir, out_dir, anchors=None):
 
     (out_dir / MANIFEST).write_text(json.dumps({
         "source_manifest": str(traces_dir / MANIFEST),
-        "generator": "NetShare (DoppelGANger), key=(dst_ip, window); src_ip is the anchor",
+        "generator": "NetShare (DoppelGANger), key=(dst_ip, {}window); src_ip is the anchor".format(
+            "label, " if exported.get("label_in_key") else ""),
         "caveat": "Flow count is not matched to the real trace; see 'flows' vs 'real.flows'. "
                   "Series (windows) are generated independently of each other.",
         "traces": done, "missing": missing,
@@ -321,6 +350,8 @@ def main(argv=None):
                    help="Flows per NetShare series; a multiple of 10 (default: 20)")
     p.add_argument("--steps", type=int, default=10_000,
                    help="Gradient steps per trace; epochs = steps / batches (default: 10000)")
+    p.add_argument("--label-in-series", action="store_true",
+                   help="Old layout: label as a per-flow series column instead of part of the key")
 
     p = sub.add_parser("import", help="NetShare output -> build/twins/<anchor>.parquet")
     p.add_argument("--traces", default=TRACES_DIR, help="STAN traces directory (default: %(default)s)")
@@ -331,7 +362,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s")
     if args.command == "export":
-        export(args.traces, args.out, window=args.window, steps=args.steps, anchors=args.anchors)
+        export(args.traces, args.out, window=args.window, steps=args.steps, anchors=args.anchors,
+               label_in_key=not args.label_in_series)
     else:
         import_(args.traces, args.inputs, args.out, anchors=args.anchors)
 

@@ -53,35 +53,49 @@ October 2026 run took 1.7-3.5 h per trace. Terminate the instance afterwards.
 
 ## Design
 
-**Key = (dst_ip, window of 20 flows); the source is always the anchor** and is
-written back on import rather than generated. NetShare's default five-tuple
-does not work on Zeek conn logs: every connection has a fresh source port, so
-93-97% of five-tuple series are one flow long and the GAN becomes a row-by-row
-generator. Keying on the destination makes each series a conversation — port,
-protocol, volume and the **label** are series columns, so e.g. SMB recon
-followed by a 4848 brute force is learnable. Destinations alone give a host
-~6-23 series, too few samples for a GAN, so each destination's flows are cut
-into windows (`WINDOW`, a multiple of 10 because of NetShare's `sample_len`);
-the window index joins the key on export and is dropped on import.
+**Key = (dst_ip, label, window of 20 flows); the source is always the anchor**
+and is written back on import rather than generated. NetShare's default
+five-tuple does not work on Zeek conn logs: every connection has a fresh source
+port, so 93-97% of five-tuple series are one flow long and the GAN becomes a
+row-by-row generator. Keying on the destination makes each series a
+conversation, with port, protocol and volume as series columns. Destinations
+alone give a host ~6-23 series, too few samples for a GAN, so each
+destination's flows are cut into windows (`WINDOW`, a multiple of 10 because of
+NetShare's `sample_len`); the window index joins the key on export and is
+dropped on import.
 
-| anchor | flows | destinations | series (windows of 20) |
-|---|---|---|---|
-| `143.88.7.11` | 87442 | 6 | 4375 |
-| `143.88.9.12` | 68763 | 6 | 3442 |
-| `143.88.8.12` | 68314 | 6 | 3418 |
-| `143.88.5.14` | 63208 | 7 | 3164 |
-| `143.88.1.18` | 1769 | 23 | 99 |
-| `143.88.6.11` | 1612 | 23 | 88 |
-| `143.88.12.12` | 1463 | 23 | 83 |
-| `143.88.10.12` | 1138 | 23 | 67 |
-| `143.88.11.10` | 1197 | 8 | 63 |
+**The label is in the key**, so every series is one class: DoppelGANger
+generates the label once, as metadata, and conditions every flow in the series
+on it. The first run (October 2026, results below) had the label as a per-flow
+series column instead, and the GAN matched each column's distribution without
+tying label to port. Only 4.8% of real windows mix classes (3-5% on the large
+traces, up to 72% on the small ones, which lose that within-window switching).
+`python bridge.py export --label-in-series` reproduces the old layout.
+
+**Destination ports are one-hot**, not word2vec, whenever a trace has at most
+64 distinct ones (every trace here has 6-10). NetShare's word2vec encoding has
+the GAN emit a 10-d vector that is snapped to the nearest known port; with it,
+port stayed unrelated to the series it sat in even once the label was in the
+key. Source ports are ephemeral (up to ~24k distinct) and stay word2vec.
+
+| anchor | flows | destinations | series, label in series (Oct run) | series, label in key | epochs at 10k steps |
+|---|---|---|---|---|---|
+| `143.88.7.11` | 87442 | 6 | 4375 | 4376 | 233 |
+| `143.88.9.12` | 68763 | 6 | 3442 | 3442 | 295 |
+| `143.88.8.12` | 68314 | 6 | 3418 | 3419 | 295 |
+| `143.88.5.14` | 63208 | 7 | 3164 | 3166 | 323 |
+| `143.88.1.18` | 1769 | 23 | 99 | 106 | 10000 |
+| `143.88.6.11` | 1612 | 23 | 88 | 94 | 10000 |
+| `143.88.12.12` | 1463 | 23 | 83 | 91 | 10000 |
+| `143.88.11.10` | 1197 | 8 | 63 | 63 | 10000 |
+| `143.88.10.12` | 1138 | 23 | 67 | 80 | 10000 |
 
 **What this baseline cannot do, by construction.** Windows are generated
 independently, so nothing links one 20-flow window to the next or one
 destination to another: a scan across many destinations is many unrelated
 series, and the ~20-minute burst cycle survives only where it fits inside a
 window. STAN conditions every flow on the host's preceding flows; that
-difference is the comparison. The five small traces give NetShare 63-99 series,
+difference is the comparison. The five small traces give NetShare 63-106 series,
 which is thin for a GAN — check them for near-copies of real windows before
 reading their scores as fidelity.
 
@@ -106,7 +120,9 @@ anchor under `build/inputs`.
 
 ## Results: NetShare vs STAN
 
-One run of each on the nine traces (NetShare at 10,000 steps on EC2; STAN twins
+These are from the October 2026 run, **with the label as a per-flow series
+column** — before the label moved into the key. One run of each on the nine
+traces (NetShare at 10,000 steps on EC2; STAN twins
 from `stan/build/traces_synth`, row budget 350k, no attack memory). One seed
 per generator, so a few points on any single metric are noise; the label-port,
 tactic and switching gaps below are not.
@@ -159,16 +175,23 @@ in any real trace.
 - **Neither:** burst-timing studies; traces of ~1-2k flows (both copy); judging
   detector difficulty on UWF (saturated).
 
-### Next iteration: put the label in the key
+### The fix: label in the key, one-hot destination ports
 
-Only 4.8% of real windows mix benign and attack (on the four large traces 3-5%;
-on the small ones up to 72%, which is where it costs). Keying series on
-`(dst_ip, label, window)` makes every series single-class, so DoppelGANger
-generates the label once as metadata and conditions every flow in the series on
-it — the coupling the current run lacks. Rare tactics become their own series
-too. The price is within-window class switching, which this baseline does not
-model across windows anyway. The October run's checkpoints stayed on EC2 (only
-synthetic CSVs came back), so this is a fresh run, ~2-4 h on the same setup.
+Measured on `143.88.8.12`, the host where the October run broke worst. The two
+new runs are 1,000-step local checks, not full runs; the full 10,000-step
+rerun of all nine is pending.
+
+| run | port-only | attack flows on | benign flows on | tactics |
+|---|---|---|---|---|
+| real | 1.000 | 4848 94%, 111 4% | 53 100% | 4 |
+| October: label per flow, word2vec ports, 10k steps | 0.657 | 4848 48%, **53 33%** | 53 57%, **4848 25%** | 2 |
+| label in key, word2vec ports, 1k steps | 0.675 | scattered (4848 20%, 80 13%) | scattered (80 16%, 445 15%) | **4** |
+| **label in key, one-hot ports, 1k steps** | **0.994** | **4848 99%** | **53 99%** | **4** |
+
+Each change fixed one thing: the label in the key brought back the rare tactics
+(Reconnaissance 1,014 flows vs a real 1,009, against 60 in October); one-hot
+ports tied port to label. Destination given label was already right in every
+run — it is series metadata, generated with the label.
 
 ## Environment
 
