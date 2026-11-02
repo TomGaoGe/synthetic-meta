@@ -17,6 +17,11 @@ python3 -m venv .venv && .venv/bin/pip install -r ml/requirements.txt
 
 # 2b) per-IP (the project goal): benign vs compromised host, from aggregated flows
 .venv/bin/python ml/train_baseline.py --flows build/ml/flows.csv --task host --group-by episode
+
+# 2c) per-interval: one IP's traffic in a 60s window (between flow and host).
+#     --label host = window inherits its IP's role; --label activity = positive
+#     only if the window actually contains beacon flows.
+.venv/bin/python ml/train_baseline.py --flows build/ml/flows.csv --task interval --group-by episode
 ```
 
 - **Grouped split** (`--group-by host|episode`): all of a host's / episode's rows

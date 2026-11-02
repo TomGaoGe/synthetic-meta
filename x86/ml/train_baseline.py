@@ -5,10 +5,13 @@ A reference model + the right metrics, to answer: is there a learnable,
 GENERALIZABLE signal in the collected data, and how strong is simple? Any fancier
 model (sequence nets, GAN-augmented data) must beat this to justify itself.
 
-Two tasks:
-  flow  classify each connection: benign vs protocol_tunneling.
-  host  classify each ORIGIN IP: benign vs compromised, from features aggregated
-        over that host's flows. This is the project's per-IP goal.
+Three tasks:
+  flow      classify each connection: benign vs protocol_tunneling.
+  host      classify each ORIGIN IP: benign vs compromised, from features
+            aggregated over that host's flows. This is the project's per-IP goal.
+  interval  classify one IP's traffic inside a time window (default 60s). Between
+            flow and host: many more rows than per-host, and the unit that later
+            carries temporal/rhythm features and an earliness metric.
 
 Honest evaluation (the whole point):
   * GROUPED split — all of a host's (and, with --group-by episode, a whole
@@ -62,27 +65,66 @@ def build_flow_xy(df):
     return X, y, cat_mask, list(X.columns)
 
 
+def _aggregate_flows(g, svc_vocab, cs_vocab):
+    """One feature row from a group of flows: counts, numeric stats, categorical
+    mix. OBSERVED behavior only — never the label, IP, or timestamp."""
+    feat = {"n_flows": len(g)}
+    for c in NUM:
+        v = g[c].to_numpy()
+        feat[f"{c}_mean"] = float(np.mean(v))
+        feat[f"{c}_std"] = float(np.std(v))
+        feat[f"{c}_max"] = float(np.max(v))
+        feat[f"{c}_min"] = float(np.min(v))
+    for s in svc_vocab:
+        feat[f"svc_frac_{s}"] = float((g["service"] == s).mean())
+    for s in cs_vocab:
+        feat[f"cs_frac_{s}"] = float((g["conn_state"] == s).mean())
+    return feat
+
+
 def build_host_xy(df):
-    """Aggregate each host's flows into one row. Uses OBSERVED behavior only
-    (flow counts, numeric stats, service mix) — not the host's label/IP."""
+    """Aggregate each host's flows into one row (per-IP task)."""
     rows, ys, groups = [], [], []
     svc_vocab = sorted(df["service"].unique())
     cs_vocab = sorted(df["conn_state"].unique())
     for (ep, host), g in df.groupby(["episode_id", "host_id"]):
-        feat = {"n_flows": len(g)}
-        for c in NUM:
-            v = g[c].to_numpy()
-            feat[f"{c}_mean"] = float(np.mean(v))
-            feat[f"{c}_std"] = float(np.std(v))
-            feat[f"{c}_max"] = float(np.max(v))
-            feat[f"{c}_min"] = float(np.min(v))
-        for s in svc_vocab:
-            feat[f"svc_frac_{s}"] = float((g["service"] == s).mean())
-        for s in cs_vocab:
-            feat[f"cs_frac_{s}"] = float((g["conn_state"] == s).mean())
-        rows.append(feat)
+        rows.append(_aggregate_flows(g, svc_vocab, cs_vocab))
         ys.append(int((g["host_role"] == "compromised").any()))
         groups.append(ep)  # group hosts by their episode
+    X = pd.DataFrame(rows).fillna(0.0)
+    return X, np.array(ys), [False] * X.shape[1], list(X.columns), np.array(groups)
+
+
+def build_interval_xy(df, window_s=60, label="host", group_by="episode"):
+    """One row per (IP, time window): aggregate a host's flows inside each
+    `window_s`-second slice. More rows than the per-host task and the natural
+    unit for temporal signal (check-in rhythm) and an earliness metric later.
+
+    Windows are indexed from each episode's own first flow, so the slicing never
+    sees wall-clock time. The window index is NOT a feature (it would leak the
+    attack schedule); only the behavior inside the window is.
+
+    label:
+      host     — every window of a compromised IP is positive (per-IP goal;
+                 note a compromised host's warmup/cooldown windows look benign,
+                 which is the label noise that an earliness analysis explains).
+      activity — a window is positive only if it contains beacon flows (cleaner
+                 target: "is there malicious activity in this IP-minute").
+    group_by: episode (unseen episodes) or host (unseen IPs) for the split.
+    """
+    svc_vocab = sorted(df["service"].unique())
+    cs_vocab = sorted(df["conn_state"].unique())
+    d = df.copy()
+    d["_t0"] = d.groupby("episode_id")["ts"].transform("min")
+    d["_win"] = ((d["ts"] - d["_t0"]) // window_s).astype(int)
+    rows, ys, groups = [], [], []
+    for (ep, host, _win), g in d.groupby(["episode_id", "host_id", "_win"]):
+        rows.append(_aggregate_flows(g, svc_vocab, cs_vocab))
+        if label == "activity":
+            ys.append(int((g["flow_label"] == "protocol_tunneling").any()))
+        else:
+            ys.append(int((g["host_role"] == "compromised").any()))
+        groups.append(ep if group_by == "episode" else f"{ep}/{host}")
     X = pd.DataFrame(rows).fillna(0.0)
     return X, np.array(ys), [False] * X.shape[1], list(X.columns), np.array(groups)
 
@@ -110,8 +152,13 @@ def fpr_at_recall(y, score, target_recall=0.9):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--flows", default="build/ml/flows.csv")
-    ap.add_argument("--task", choices=["flow", "host"], default="flow")
+    ap.add_argument("--task", choices=["flow", "host", "interval"], default="flow")
     ap.add_argument("--group-by", choices=["host", "episode"], default="host")
+    ap.add_argument("--window-s", type=int, default=60,
+                    help="interval task: window length in seconds")
+    ap.add_argument("--label", choices=["host", "activity"], default="host",
+                    help="interval task: label a window by its host's role, or "
+                         "by whether it actually contains beacon flows")
     ap.add_argument("--test-size", type=float, default=0.3)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--recall", type=float, default=0.9)
@@ -122,6 +169,9 @@ def main():
     if args.task == "flow":
         X, y, cat_mask, names = build_flow_xy(df)
         groups = (df["group"] if args.group_by == "host" else df["episode_id"]).to_numpy()
+    elif args.task == "interval":
+        X, y, cat_mask, names, groups = build_interval_xy(
+            df, window_s=args.window_s, label=args.label, group_by=args.group_by)
     else:
         X, y, cat_mask, names, groups = build_host_xy(df)
 
