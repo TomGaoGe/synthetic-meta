@@ -158,6 +158,18 @@ scenario-tunneling: ## Run protocol-tunneling scenario → labeled dataset in bu
 episode: ## Run a multi-host episode (many benign + few compromised) → per-flow + per-host labels
 	@bash $(SCRIPTS)/run_episode.sh
 
+.PHONY: episode-sweep
+episode-sweep: ## Run several seeded episodes back-to-back (CONFIG=... SEEDS="11 12 ...")
+	@config="$(or $(CONFIG),config/episodes/match.yaml)"; \
+	seeds="$(or $(SEEDS),11 12 13 14 15)"; \
+	echo "Episode sweep: $$config seeds [$$seeds]"; \
+	for s in $$seeds; do \
+		echo "===== seed $$s ====="; \
+		bash $(SCRIPTS)/run_episode.sh "$$config" --seed $$s \
+			|| { echo "seed $$s FAILED"; exit 1; }; \
+	done; \
+	echo "Sweep complete."
+
 .PHONY: install-chisel
 install-chisel: ## Install chisel on the attacker (client) and endpoint (c2) VMs
 	@bash $(SCRIPTS)/install_chisel.sh client

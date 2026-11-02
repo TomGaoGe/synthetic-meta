@@ -9,7 +9,9 @@
 #   launch        Create key pair + security group if missing, start the instance
 #   setup         Wait for SSH, sync x86/, run 'make bootstrap' on the host
 #   sync          rsync x86/ to the host (excludes build/)
-#   run T...      Run 'make T...' on the host, e.g.: run up test install-zeek demo
+#   run T...      Run 'make T...' on the host, detached so it survives SSH drops
+#                 (output also logged to ~/.ec2_lab_run.log on the host).
+#                 e.g.: run up test install-zeek demo
 #   fetch-logs    Copy the host's build/zeek-logs/ to x86/build/zeek-logs-aws/
 #   ssh [cmd]     SSH to the host (use tmux there for long runs)
 #   status        Show instance id, state, type, public IP
@@ -49,6 +51,8 @@ SSH_OPTS=(
     -o UserKnownHostsFile=/dev/null
     -o LogLevel=ERROR
     -o ServerAliveInterval=30
+    -o ServerAliveCountMax=10
+    -o TCPKeepAlive=yes
     -o ConnectTimeout=10
 )
 
@@ -242,8 +246,13 @@ cmd_launch() {
 }
 
 wait_ssh() {
-    log_info "Waiting for SSH on ${HOST_IP}..."
-    local deadline=$(( $(date +%s) + 1200 ))
+    # Optional $1: timeout in seconds. Default 1200s (fresh boot is quick); a
+    # bare-metal REBOOT is far slower (POST alone can take 15-30 min), so the
+    # reboot path passes a longer value — otherwise we'd give up before the box
+    # is back and skip the follow-up work.
+    local timeout="${1:-1200}"
+    log_info "Waiting for SSH on ${HOST_IP} (timeout ${timeout}s)..."
+    local deadline=$(( $(date +%s) + timeout ))
     until ssh "${SSH_OPTS[@]}" -o BatchMode=yes "${REMOTE_USER}@${HOST_IP}" true 2>/dev/null; do
         (( $(date +%s) < deadline )) \
             || die "SSH to ${HOST_IP} timed out. Check that key pair '${KEY_NAME}' matches ${SSH_KEY}.pub, or run: $0 allow-ip"
@@ -289,8 +298,11 @@ cmd_setup() {
             "test -f /etc/default/grub.d/99-lab-kernel.cfg && ! uname -r | grep -q '^6\.8\.'"; then
         log_info "Host kernel was pinned to 6.8 — rebooting the host (takes a few minutes on metal)..."
         ssh "${SSH_OPTS[@]}" "${REMOTE_USER}@${HOST_IP}" "sudo systemctl reboot" || true
-        sleep 30
-        wait_ssh
+        # Give the host time to actually go down before we probe, or wait_ssh
+        # would briefly reconnect to the box as it is shutting down and return
+        # early. Metal shutdown can take >30s.
+        sleep 60
+        wait_ssh 2400
         log_info "Running host kernel: $(ssh "${SSH_OPTS[@]}" "${REMOTE_USER}@${HOST_IP}" uname -r)"
         remote_make bootstrap
     elif (( rc != 0 )); then
@@ -304,7 +316,28 @@ cmd_run() {
     (( $# )) || die "Usage: $0 run <make-target>...  (e.g. run up test demo)"
     require_host
     cmd_sync
-    remote_make "$@"
+    # Long jobs (demo, episode, a seed sweep) used to run in the SSH session's
+    # foreground, so a dropped connection ("Connection reset by peer") killed
+    # them. Run them DETACHED on the host instead: 'setsid' puts the build in
+    # its own session with no controlling terminal, so client disconnects send
+    # it no SIGHUP, and its output goes to a file on the host rather than down
+    # the (fragile) SSH pipe. We stream that file live; if the connection drops,
+    # the job keeps running — reconnect and: $0 ssh 'tail -f ~/.ec2_lab_run.log'
+    log_info "Running 'make $*' on the host (detached; survives SSH drops)..."
+    ssh "${SSH_OPTS[@]}" "${REMOTE_USER}@${HOST_IP}" \
+        "RUN_DIR=$(printf %q "$REMOTE_DIR") RUN_TARGET=$(printf %q "$*") bash -s" <<'REMOTE'
+set -u
+cd ~/"$RUN_DIR" || exit 1
+log=~/.ec2_lab_run.log
+rc=~/.ec2_lab_run.rc
+rm -f "$rc"; : >"$log"
+setsid bash -c "make $RUN_TARGET >\"$log\" 2>&1; echo \$? >\"$rc\"" </dev/null >/dev/null 2>&1 &
+tail -f "$log" &
+tpid=$!
+while [ ! -f "$rc" ]; do sleep 2; done
+sleep 1; kill "$tpid" 2>/dev/null || true
+exit "$(cat "$rc")"
+REMOTE
 }
 
 cmd_fetch_logs() {
