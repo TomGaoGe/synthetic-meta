@@ -149,10 +149,17 @@ def main():
               "lower --test-size / use --group-by host.", file=sys.stderr)
         return 1
 
+    # min_samples_leaf defaults to 20, which is fine for the thousands of rows in
+    # the flow task but larger than the whole positive class in the host task
+    # (tens of hosts). When a separating split would put fewer than 20 rows in a
+    # leaf, the tree refuses it and the model predicts the base rate — scoring at
+    # chance on data that a single threshold separates perfectly. Scale the leaf
+    # size to the training set so small (host) tasks can still learn.
+    min_leaf = max(2, min(20, len(tr) // 20))
     clf = HistGradientBoostingClassifier(
         categorical_features=cat_mask if any(cat_mask) else None,
         learning_rate=0.1, max_iter=300, l2_regularization=1.0,
-        random_state=args.seed)
+        min_samples_leaf=min_leaf, random_state=args.seed)
     clf.fit(Xenc[tr], y[tr])
     score = clf.predict_proba(Xenc[te])[:, 1]
 
