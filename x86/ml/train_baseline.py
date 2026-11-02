@@ -25,7 +25,7 @@ Honest evaluation (the whole point):
 Identifiers (IP, port, uid, ts, episode_id, host_id) are NEVER features.
 
 Usage:
-  train_baseline.py --flows build/ml/flows.csv [--task flow|host]
+  train_baseline.py --flows build/dataset/flows.csv [--task flow|host]
                     [--group-by host|episode] [--test-size 0.3] [--seed 0]
 """
 
@@ -151,7 +151,7 @@ def fpr_at_recall(y, score, target_recall=0.9):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--flows", default="build/ml/flows.csv")
+    ap.add_argument("--flows", default="build/dataset/flows.csv")
     ap.add_argument("--task", choices=["flow", "host", "interval"], default="flow")
     ap.add_argument("--group-by", choices=["host", "episode"], default="host")
     ap.add_argument("--window-s", type=int, default=60,

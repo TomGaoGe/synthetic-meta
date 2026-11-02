@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Assemble many episode outputs into one leakage-safe dataset.
 
-Each episode writes its own build/datasets/<episode_id>/{labeled_flows.csv,
-host_labels.csv}. One episode is a single sample of a host population, not a
-dataset. This merges all of them into:
+A fresh `make episode` run writes each episode to build/datasets/<episode_id>/;
+the kept phase-1 quiet-beacon run lives in build/episodes-quiet-beacon/ (the
+default here). Each holds {labeled_flows.csv, host_labels.csv}. One episode is a
+single sample of a host population, not a dataset. This merges all of them into:
 
   <out>/flows.csv   every labeled flow, with episode_id/host_id/src_ip kept as
                     GROUP KEYS (so a train/test split can keep each host — and
@@ -15,8 +16,8 @@ dataset. This merges all of them into:
 Dependency-free on purpose (csv/json/glob) so it always runs.
 
 Usage:
-  assemble_dataset.py [--datasets-dir build/datasets-aws] [--glob 'ep-*']
-                      [--out build/ml]
+  assemble_dataset.py [--datasets-dir build/episodes-quiet-beacon] [--glob 'ep-*']
+                      [--out build/dataset]
 """
 
 import argparse
@@ -34,9 +35,9 @@ def read_csv(path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--datasets-dir", default="build/datasets-aws")
+    ap.add_argument("--datasets-dir", default="build/episodes-quiet-beacon")
     ap.add_argument("--glob", default="ep-*")
-    ap.add_argument("--out", default="build/ml")
+    ap.add_argument("--out", default="build/dataset")
     args = ap.parse_args()
 
     root = Path(args.datasets_dir)

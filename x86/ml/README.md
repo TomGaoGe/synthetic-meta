@@ -10,18 +10,18 @@ fancier (sequence models, GAN-augmented data) must beat this baseline.
 python3 -m venv .venv && .venv/bin/pip install -r ml/requirements.txt
 
 # 1) merge all episodes into one leakage-safe dataset
-.venv/bin/python ml/assemble_dataset.py --datasets-dir build/datasets-aws --out build/ml
+.venv/bin/python ml/assemble_dataset.py --datasets-dir build/episodes-quiet-beacon --out build/dataset
 
 # 2a) per-flow: benign vs protocol_tunneling, tested on UNSEEN episodes
-.venv/bin/python ml/train_baseline.py --flows build/ml/flows.csv --task flow --group-by episode
+.venv/bin/python ml/train_baseline.py --flows build/dataset/flows.csv --task flow --group-by episode
 
 # 2b) per-IP (the project goal): benign vs compromised host, from aggregated flows
-.venv/bin/python ml/train_baseline.py --flows build/ml/flows.csv --task host --group-by episode
+.venv/bin/python ml/train_baseline.py --flows build/dataset/flows.csv --task host --group-by episode
 
 # 2c) per-interval: one IP's traffic in a 60s window (between flow and host).
 #     --label host = window inherits its IP's role; --label activity = positive
 #     only if the window actually contains beacon flows.
-.venv/bin/python ml/train_baseline.py --flows build/ml/flows.csv --task interval --group-by episode
+.venv/bin/python ml/train_baseline.py --flows build/dataset/flows.csv --task interval --group-by episode
 ```
 
 - **Grouped split** (`--group-by host|episode`): all of a host's / episode's rows
