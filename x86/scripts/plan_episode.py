@@ -55,6 +55,11 @@ def main():
     benign_port = int(ports["benign"])
     tunnel_mismatch_port = int(ports["tunnel_mismatch"])
     tunnel_match_port = int(ports.get("tunnel_match", 8081))
+    cloud_upload_port = int(ports.get("cloud_upload", 0))
+    cloud_exfil_port = int(ports.get("cloud_exfil", 0))
+
+    # Which attack the compromised hosts run this episode (default: tunnel).
+    activity = str(cfg.get("activity", "tunnel")).lower()
 
     rnd = cfg["randomize"]
     bspec = rnd["benign"]
@@ -71,23 +76,54 @@ def main():
             "requests_per_min": sample_int(rng, bspec["requests_per_min"]),
             "jitter_pct": sample_int(rng, bspec["jitter_pct"]),
         }
-        if role == "compromised":
-            spm = bool(mspec.get("service_port_match", False))
+        # Benign-twin cloud uploads: every host (incl. compromised) does legit
+        # uploads for the whole capture when the exfil scenario provides a sink.
+        # Each host is randomly (seeded) a drip or a bulk uploader — the SAME two
+        # shapes exfil uses, so neither shape alone is a tell.
+        if cloud_upload_port:
+            u_bulk = rng.random() < float(bspec.get("bulk_fraction", 0.5))
             knobs.update({
-                "check_in_interval_s": sample_int(rng, mspec["check_in_interval_s"]),
-                "c2_jitter_pct": sample_int(rng, mspec["jitter_pct"]),
-                "payload_bytes": sample_int(rng, mspec["payload_bytes"]),
-                "requests_per_checkin": sample_int(rng, mspec["requests_per_checkin"]),
-                "service_port_match": spm,
+                "upload_mode": "bulk" if u_bulk else "drip",
+                "upload_object_bytes": sample_int(rng, bspec.get("upload_object_bytes", [50000, 5000000])),
+                "upload_interval_s": sample_int(rng, bspec.get("upload_interval_s", [20, 90])),
+                "upload_jitter_pct": sample_int(rng, bspec.get("upload_jitter_pct", [30, 80])),
+                "upload_bulk_bytes": sample_int(rng, bspec.get("upload_bulk_bytes", [20000000, 200000000])),
+                "upload_bulk_count": sample_int(rng, bspec.get("upload_bulk_count", [1, 4])),
             })
-            tunnel_port = tunnel_match_port if spm else tunnel_mismatch_port
-        else:
-            tunnel_port = 0
+        attack_class = "benign"
+        attack_port = 0
+        if role == "compromised":
+            if activity == "exfiltration":
+                attack_class = "exfiltration"
+                attack_port = cloud_exfil_port
+                x_bulk = rng.random() < float(mspec.get("bulk_fraction", 0.5))
+                knobs.update({
+                    "exfil_mode": "bulk" if x_bulk else "drip",
+                    "exfil_object_bytes": sample_int(rng, mspec.get("exfil_object_bytes", [50000, 5000000])),
+                    "exfil_interval_s": sample_int(rng, mspec.get("exfil_interval_s", [20, 90])),
+                    "exfil_jitter_pct": sample_int(rng, mspec.get("exfil_jitter_pct", [30, 80])),
+                    "exfil_bulk_bytes": sample_int(rng, mspec.get("exfil_bulk_bytes", [20000000, 200000000])),
+                    "exfil_bulk_count": sample_int(rng, mspec.get("exfil_bulk_count", [1, 4])),
+                })
+            else:
+                spm = bool(mspec.get("service_port_match", False))
+                knobs.update({
+                    "check_in_interval_s": sample_int(rng, mspec["check_in_interval_s"]),
+                    "c2_jitter_pct": sample_int(rng, mspec["jitter_pct"]),
+                    "payload_bytes": sample_int(rng, mspec["payload_bytes"]),
+                    "requests_per_checkin": sample_int(rng, mspec["requests_per_checkin"]),
+                    "service_port_match": spm,
+                })
+                attack_class = "protocol_tunneling"
+                attack_port = tunnel_match_port if spm else tunnel_mismatch_port
         hosts.append({
             "id": f"h{i:02d}",
             "ip": ip,
             "role": role,
-            "tunnel_port": tunnel_port,
+            # tunnel_port = the labeled attack channel's port (kept this name for
+            # schema continuity; it is the exfil sink port in the exfil scenario).
+            "tunnel_port": attack_port,
+            "attack_class": attack_class,
             "knobs": knobs,
         })
 
@@ -96,8 +132,10 @@ def main():
         "episode_id": episode_id,
         "seed": seed,
         "endpoint_ip": args.endpoint_ip,
+        "activity": activity,
         "ports": {"benign": benign_port, "tunnel_mismatch": tunnel_mismatch_port,
-                  "tunnel_match": tunnel_match_port},
+                  "tunnel_match": tunnel_match_port,
+                  "cloud_upload": cloud_upload_port, "cloud_exfil": cloud_exfil_port},
         "schedule": {
             "warmup_s": int(cfg["schedule"]["warmup_s"]),
             "attack_duration_s": int(cfg["schedule"]["attack_duration_s"]),

@@ -60,7 +60,9 @@ def load(path):
 
 def build_flow_xy(df):
     X = df[NUM + CAT].copy()
-    y = (df["flow_label"] == "protocol_tunneling").astype(int).to_numpy()
+    # Positive = any attack flow (protocol_tunneling, exfiltration, ...), so the
+    # baseline is tactic-agnostic and works on mixed-scenario datasets too.
+    y = (df["flow_label"] != "benign").astype(int).to_numpy()
     cat_mask = [c in CAT for c in X.columns]
     return X, y, cat_mask, list(X.columns)
 
@@ -121,7 +123,7 @@ def build_interval_xy(df, window_s=60, label="host", group_by="episode"):
     for (ep, host, _win), g in d.groupby(["episode_id", "host_id", "_win"]):
         rows.append(_aggregate_flows(g, svc_vocab, cs_vocab))
         if label == "activity":
-            ys.append(int((g["flow_label"] == "protocol_tunneling").any()))
+            ys.append(int((g["flow_label"] != "benign").any()))
         else:
             ys.append(int((g["host_role"] == "compromised").any()))
         groups.append(ep if group_by == "episode" else f"{ep}/{host}")

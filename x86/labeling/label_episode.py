@@ -3,9 +3,10 @@
 
 Produces two tables:
   labeled_flows.csv  one row per connection from a simulated host to the endpoint,
-                     with a per-flow label (benign / protocol_tunneling) AND the
-                     host's ground-truth role, plus group keys (host_id,
-                     episode_id). Behavioral features only.
+                     with a per-flow label (benign / the host's attack class, e.g.
+                     protocol_tunneling or exfiltration) AND the host's
+                     ground-truth role, plus group keys (host_id, episode_id).
+                     Behavioral features only.
   host_labels.csv    one row per host: its role (the per-IP classification target)
                      and flow counts.
 
@@ -99,13 +100,19 @@ def main():
             unrelated += 1
             continue
 
-        is_tunnel = (
+        # A flow is an attack flow when it leaves a compromised host to the
+        # endpoint on that host's labeled attack port, inside the attack window.
+        # The class is whatever attack this host ran (protocol_tunneling,
+        # exfiltration, ...). Everything else — including the host's own benign
+        # browsing/uploads — is benign. Port/IP are used only for labeling here
+        # and are excluded from the feature columns.
+        is_attack = (
             host["role"] == "compromised"
             and host["tunnel_port"] and dport == host["tunnel_port"]
             and w_start is not None and ts is not None
             and w_start <= ts <= w_end
         )
-        flow_label = "protocol_tunneling" if is_tunnel else "benign"
+        flow_label = host.get("attack_class", "protocol_tunneling") if is_attack else "benign"
 
         row = {k: c.get(k) for k in FEATURE_FIELDS}
         row.update(derive(c))
@@ -122,8 +129,8 @@ def main():
 
         t = tally[src]
         t["flows"] += 1
-        if is_tunnel:
-            t["tunnel_flows"] += 1
+        if is_attack:
+            t["tunnel_flows"] += 1  # count of labeled attack flows (any class)
         if t["first_ts"] is None or (ts is not None and ts < t["first_ts"]):
             t["first_ts"] = ts
 
@@ -146,11 +153,13 @@ def main():
                         "tunnel_flows": t["tunnel_flows"], "first_ts": t["first_ts"]})
 
     # ── Summary ──
-    n_tunnel = sum(1 for r in rows if r["flow_label"] == "protocol_tunneling")
-    n_benign = len(rows) - n_tunnel
+    n_attack = sum(1 for r in rows if r["flow_label"] != "benign")
+    n_benign = len(rows) - n_attack
     n_comp = sum(1 for t in tally.values() if t["role"] == "compromised")
+    classes = sorted({r["flow_label"] for r in rows if r["flow_label"] != "benign"})
     print(f"Episode {episode_id}: {len(rows)} flows "
-          f"({n_benign} benign, {n_tunnel} tunnel) from {len(tally)} hosts "
+          f"({n_benign} benign, {n_attack} attack [{','.join(classes) or '-'}]) "
+          f"from {len(tally)} hosts "
           f"({n_comp} compromised); {unrelated} unrelated conns skipped")
     print(f"  → {fout}")
     print(f"  → {args.hosts_out}")

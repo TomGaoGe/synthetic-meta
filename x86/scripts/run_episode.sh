@@ -53,6 +53,8 @@ EPISODE_ID="$(pget "$TMP_PLAN" "['episode_id']")"
 BENIGN_PORT="$(pget "$TMP_PLAN" "['ports']['benign']")"
 TUNNEL_PORT="$(pget "$TMP_PLAN" "['ports']['tunnel_mismatch']")"
 TUNNEL_MATCH_PORT="$(pget "$TMP_PLAN" "['ports'].get('tunnel_match',8081)")"
+CLOUD_UPLOAD_PORT="$(pget "$TMP_PLAN" "['ports'].get('cloud_upload',0)")"
+CLOUD_EXFIL_PORT="$(pget "$TMP_PLAN" "['ports'].get('cloud_exfil',0)")"
 WARMUP_S="$(pget "$TMP_PLAN" "['schedule']['warmup_s']")"
 ATTACK_S="$(pget "$TMP_PLAN" "['schedule']['attack_duration_s']")"
 COOLDOWN_S="$(pget "$TMP_PLAN" "['schedule']['cooldown_s']")"
@@ -67,7 +69,7 @@ STOP_FILE="/tmp/episode_stop"
 REMOTE_LOGDIR="/tmp/episode-logs"
 
 log_info "=== Episode ${EPISODE_ID} ==="
-log_info "endpoint ${ENDPOINT} (${ENDPOINT_IP}); benign :${BENIGN_PORT}, tunnel :${TUNNEL_PORT}, http-sink :${TUNNEL_MATCH_PORT}"
+log_info "endpoint ${ENDPOINT} (${ENDPOINT_IP}); benign :${BENIGN_PORT}, tunnel :${TUNNEL_PORT}, http-sink :${TUNNEL_MATCH_PORT}, cloud-upload :${CLOUD_UPLOAD_PORT}, cloud-exfil :${CLOUD_EXFIL_PORT}"
 log_info "schedule warmup ${WARMUP_S}s / attack ${ATTACK_S}s / cooldown ${COOLDOWN_S}s"
 
 # ── Deploy ────────────────────────────────────────────────────────────────────────
@@ -93,13 +95,13 @@ trap cleanup EXIT
 # ── Build namespaces + start endpoint and sensor ───────────────────────────────────
 log_info "Building host namespaces on the client..."
 ssh_do client "bash ~/episode_netns.sh setup ${REMOTE_PLAN}"
-ssh_do "$ENDPOINT" "bash ~/c2_endpoint.sh start ${BENIGN_PORT} ${TUNNEL_PORT} ${TUNNEL_MATCH_PORT}"
+ssh_do "$ENDPOINT" "bash ~/c2_endpoint.sh start ${BENIGN_PORT} ${TUNNEL_PORT} ${TUNNEL_MATCH_PORT} ${CLOUD_UPLOAD_PORT} ${CLOUD_EXFIL_PORT}"
 ZEEK_FILTER="net 10.10.0.0/16" bash "${SCRIPTS_DIR}/run_zeek_router.sh"
 
 # ── Launch the population ──────────────────────────────────────────────────────────
 T0="$(router_now)"
 log_info "Launching ${TOTAL_S}s episode (host agents)..."
-ssh_do client "ENDPOINT_IP=${ENDPOINT_IP} BENIGN_PORT=${BENIGN_PORT} bash ~/episode_netns.sh launch ${REMOTE_PLAN} ${TOTAL_S} ${WARMUP_S} ${ATTACK_S} ${STOP_FILE} ${REMOTE_LOGDIR}" \
+ssh_do client "ENDPOINT_IP=${ENDPOINT_IP} BENIGN_PORT=${BENIGN_PORT} CLOUD_UPLOAD_PORT=${CLOUD_UPLOAD_PORT} CLOUD_EXFIL_PORT=${CLOUD_EXFIL_PORT} bash ~/episode_netns.sh launch ${REMOTE_PLAN} ${TOTAL_S} ${WARMUP_S} ${ATTACK_S} ${STOP_FILE} ${REMOTE_LOGDIR}" \
     || log_warn "launch returned non-zero (continuing)"
 
 # Attack window on the router clock, with margins for per-host jitter/startup.

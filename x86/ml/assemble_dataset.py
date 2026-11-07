@@ -65,7 +65,8 @@ def main():
             "episode_id": ep.name,
             "flows": len(f_rows),
             "benign_flows": fl.get("benign", 0),
-            "tunnel_flows": fl.get("protocol_tunneling", 0),
+            "attack_flows": sum(v for k, v in fl.items() if k != "benign"),
+            "attack_classes": {k: v for k, v in sorted(fl.items()) if k != "benign"},
             "hosts": len(h_rows),
             "compromised_hosts": sum(1 for h in h_rows if h.get("role") == "compromised"),
         })
@@ -87,9 +88,9 @@ def main():
     fl = Counter(r["flow_label"] for r in flows)
     hr = Counter(h["role"] for h in hosts)
     n_ep = len(manifest)
+    attack_breakdown = ", ".join(f"{k} {v}" for k, v in sorted(fl.items()) if k != "benign") or "none"
     print(f"Assembled {n_ep} episode(s) → {out}/")
-    print(f"  flows: {len(flows)}  (benign {fl.get('benign',0)}, "
-          f"tunnel {fl.get('protocol_tunneling',0)})")
+    print(f"  flows: {len(flows)}  (benign {fl.get('benign',0)}, attack: {attack_breakdown})")
     print(f"  hosts: {len(hosts)}  (benign {hr.get('benign',0)}, "
           f"compromised {hr.get('compromised',0)})")
     uniq_hosts = len({(r["episode_id"], r["host_id"]) for r in flows})
