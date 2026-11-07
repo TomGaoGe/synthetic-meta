@@ -18,6 +18,7 @@
 #   CLOUD_UPLOAD_PORT UPLOAD_MODE UPLOAD_OBJECT_BYTES UPLOAD_INTERVAL_S UPLOAD_JITTER_PCT UPLOAD_BULK_BYTES UPLOAD_BULK_COUNT  (benign twin)
 #   CLOUD_EXFIL_PORT  EXFIL_MODE  EXFIL_OBJECT_BYTES  EXFIL_INTERVAL_S  EXFIL_JITTER_PCT  EXFIL_BULK_BYTES  EXFIL_BULK_COUNT   (exfil)
 #   PEER_TARGETS PEER_PORTS PEER_INTERVAL_MS PEER_PASSES   (benign health checks / recon fan-out)
+#   PEER_PUSH_BYTES                                        (tool push: admin twin / lateral T1570)
 
 set -uo pipefail
 
@@ -57,6 +58,9 @@ PEER_TARGETS="${PEER_TARGETS:--}"             # csv of target IPs, or "-"
 PEER_PORTS="${PEER_PORTS:--}"                 # csv of ports, or "-"
 PEER_INTERVAL_MS="${PEER_INTERVAL_MS:-6000}"  # gap between probes
 PEER_PASSES="${PEER_PASSES:-0}"               # sweep repetitions, 0 = loop
+# Tool push (lateral movement T1570 / admin file transfer). >0 enables an
+# asymmetric upload to each peer alongside the connects. 0 = connect-only (recon).
+PEER_PUSH_BYTES="${PEER_PUSH_BYTES:-0}"
 
 # ── Benign browsing (background, runs for the whole capture) ─────────────────────
 benign_browse() {
@@ -262,16 +266,62 @@ print(f"peer probe made {n} connects over {p} pass(es)", flush=True)
 PY
 }
 
+# -- Tool push to peers (lateral movement T1570 AND admin file transfer) ---------
+# Upload a tool-sized payload to each peer (connect to the first reachable port,
+# send bytes, close) -> an asymmetric peer flow (orig_bytes >> resp_bytes). The
+# benign admin twin (patch/agent push) and lateral movement call this identically;
+# the tell is host-level (which hosts, how many, new peers), not the push itself.
+peer_push() {
+    local targets="$1" ports="$2" push_bytes="$3" interval_ms="$4" passes="$5" duration_s="$6"
+    [[ "$targets" == "-" || -z "$targets" || "$ports" == "-" || "$push_bytes" -le 0 ]] && return 0
+    TGTS="$targets" PORTS="$ports" PB="$push_bytes" IVMS="$interval_ms" PASSES="$passes" \
+    DUR="$duration_s" STOP="$STOP_FILE" python3 - <<'PY'
+import os, time, socket, random
+tgts=[t for t in os.environ["TGTS"].split(",") if t]
+ports=[int(p) for p in os.environ["PORTS"].split(",") if p]
+pb=int(os.environ["PB"]); ivms=float(os.environ["IVMS"]); passes=int(os.environ["PASSES"])
+dur=float(os.environ["DUR"]); stop=os.environ["STOP"]
+end=time.time()+dur; n=0; p=0
+def push(ip):
+    size=max(1024, int(pb*random.uniform(0.7, 1.3)))
+    payload=b"x"*size
+    for port in ports:                     # push to the first reachable port
+        s=socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.settimeout(10)
+        try:
+            s.connect((ip, port)); s.sendall(payload)
+            try: s.recv(256)
+            except OSError: pass
+            s.close(); return True
+        except OSError:
+            s.close()
+    return False
+while time.time()<end and not os.path.exists(stop):
+    order=tgts[:]; random.shuffle(order)
+    for ip in order:
+        if time.time()>=end or os.path.exists(stop): break
+        if push(ip): n+=1
+        time.sleep(max(0.0, min(ivms/1000.0, end-time.time())))
+    p+=1
+    if passes and p>=passes: break
+print(f"peer push sent {n} tools over {p} pass(es)", flush=True)
+PY
+}
+
 benign_browse >>"${LOG_PREFIX}.benign.log" 2>&1 &
 bpid=$!
 
-# Benign twin for recon/lateral: monitoring/health checks to a managed subset,
-# for the whole capture, on benign hosts.
-ppid=""
+# Benign twin for recon/lateral: monitoring/health checks (and, for lateral, an
+# admin host's file pushes) to a managed subset, whole capture, on benign hosts.
+ppid=""; qpid=""
 if [[ "$ROLE" == "benign" && "$PEER_TARGETS" != "-" ]]; then
     peer_probe "$PEER_TARGETS" "$PEER_PORTS" "$PEER_INTERVAL_MS" "$PEER_PASSES" "$TOTAL_S" \
         >>"${LOG_PREFIX}.peer.log" 2>&1 &
     ppid=$!
+    if [[ "$PEER_PUSH_BYTES" -gt 0 ]]; then   # admin host (patch/agent pushes)
+        peer_push "$PEER_TARGETS" "$PEER_PORTS" "$PEER_PUSH_BYTES" "$PEER_INTERVAL_MS" \
+            "$PEER_PASSES" "$TOTAL_S" >>"${LOG_PREFIX}.push.log" 2>&1 &
+        qpid=$!
+    fi
 fi
 
 # Benign twin: legitimate cloud uploads for the WHOLE capture, on every host
@@ -293,6 +343,16 @@ if [[ "$ROLE" == "compromised" ]]; then
                 peer_probe "$PEER_TARGETS" "$PEER_PORTS" "$PEER_INTERVAL_MS" \
                     "$PEER_PASSES" "$ATTACK_S" >>"${LOG_PREFIX}.recon.log" 2>&1
                 ;;
+            lateral_movement)
+                # move to a broad subset of peers: connect (T1021) + push a tool
+                # (T1570), during the attack window
+                peer_probe "$PEER_TARGETS" "$PEER_PORTS" "$PEER_INTERVAL_MS" \
+                    "$PEER_PASSES" "$ATTACK_S" >>"${LOG_PREFIX}.lateral.log" 2>&1 &
+                lpid=$!
+                peer_push "$PEER_TARGETS" "$PEER_PORTS" "$PEER_PUSH_BYTES" \
+                    "$PEER_INTERVAL_MS" "$PEER_PASSES" "$ATTACK_S" >>"${LOG_PREFIX}.lateral.log" 2>&1
+                wait "$lpid" 2>/dev/null || true
+                ;;
             exfiltration)
                 # exfil to cloud during the attack window, on the labeled sink
                 upload_loop "$CLOUD_EXFIL_PORT" "$EXFIL_MODE" "$EXFIL_OBJECT_BYTES" \
@@ -313,3 +373,4 @@ fi
 wait "$bpid" 2>/dev/null || true
 [[ -n "$upid" ]] && wait "$upid" 2>/dev/null || true
 [[ -n "$ppid" ]] && wait "$ppid" 2>/dev/null || true
+[[ -n "$qpid" ]] && wait "$qpid" 2>/dev/null || true

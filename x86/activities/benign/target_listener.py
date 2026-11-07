@@ -33,12 +33,17 @@ def main():
         except OSError:
             break
         try:
-            conn.settimeout(5)
+            conn.settimeout(10)
             conn.sendall(BANNER)
-            try:
-                conn.recv(4096)  # drain a little, if the client sends anything
-            except OSError:
-                pass
+            # Drain whatever the client sends until it closes, so a tool PUSH
+            # (lateral movement T1570 / admin file transfer) registers its full
+            # orig_bytes instead of being truncated by an early close.
+            while True:
+                try:
+                    if not conn.recv(65536):
+                        break
+                except OSError:
+                    break
         except OSError:
             pass
         finally:

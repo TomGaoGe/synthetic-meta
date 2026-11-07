@@ -87,6 +87,15 @@ def main():
     roles = ["compromised"] * n_comp + ["benign"] * n_benign
     rng.shuffle(roles)
 
+    # For lateral movement, only a few benign hosts are the ADMIN/orchestration
+    # twin (patch mgmt etc.) that fans out to peers; the rest are quiet. (Recon's
+    # twin is every benign host doing health checks, handled below.)
+    admin_idx = set()
+    if activity == "lateral_movement" and target_ips:
+        benign_positions = [i for i, r in enumerate(roles) if r == "benign"]
+        n_admin = min(len(benign_positions), sample_int(rng, bspec.get("admin_count", [1, 2])))
+        admin_idx = set(rng.sample(benign_positions, n_admin))
+
     hosts = []
     for i, (ip, role) in enumerate(zip(ips, roles)):
         knobs = {
@@ -107,10 +116,15 @@ def main():
                 "upload_bulk_bytes": sample_int(rng, bspec.get("upload_bulk_bytes", [20000000, 200000000])),
                 "upload_bulk_count": sample_int(rng, bspec.get("upload_bulk_count", [1, 4])),
             })
-        # Benign twin for the recon/lateral scenarios: a monitoring agent that
-        # health-checks a MANAGED subset of the target pool, periodically, for the
-        # whole capture. peer_passes=0 means "loop until the capture ends".
-        if target_ips and activity in ("reconnaissance", "lateral_movement") and role == "benign":
+        # Benign twin for the peer scenarios: a monitoring/admin host that touches
+        # a MANAGED subset of the target pool, periodically, for the whole capture
+        # (peer_passes=0 = loop until the capture ends). Recon: every benign host
+        # health-checks (connect-only). Lateral: only the designated admin hosts,
+        # and they also PUSH files (patch/agent updates) like the attacker does.
+        benign_twin = role == "benign" and target_ips and (
+            activity == "reconnaissance"
+            or (activity == "lateral_movement" and i in admin_idx))
+        if benign_twin:
             m = min(len(target_ips), sample_int(rng, bspec.get("managed_count", [3, 6])))
             managed = rng.sample(target_ips, m)
             knobs.update({
@@ -118,6 +132,8 @@ def main():
                 "peer_ports": ",".join(str(p) for p in bspec.get("health_ports", [22, 80, 445])),
                 "peer_interval_ms": sample_int(rng, bspec.get("health_interval_ms", [4000, 12000])),
                 "peer_passes": 0,
+                "peer_push_bytes": (sample_int(rng, bspec.get("admin_tool_bytes", [100000, 5000000]))
+                                    if activity == "lateral_movement" else 0),
             })
         attack_class = "benign"
         attack_port = 0
@@ -132,6 +148,19 @@ def main():
                     "peer_ports": ",".join(str(p) for p in mspec.get("recon_ports", [22, 80, 445])),
                     "peer_interval_ms": sample_int(rng, mspec.get("recon_gap_ms", [50, 400])),
                     "peer_passes": sample_int(rng, mspec.get("recon_passes", [1, 3])),
+                })
+            elif activity == "lateral_movement":
+                attack_class = "lateral_movement"
+                attack_port = 0  # labeled by dst-in-pool, like recon
+                f = min(len(target_ips), sample_int(rng, mspec.get("lateral_fanout", [3, 8])))
+                moved = rng.sample(target_ips, f) if target_ips else []
+                knobs.update({
+                    "peer_targets": ",".join(moved),
+                    # exec method = the port set (smb 445 / ssh 22 / winrm 5985)
+                    "peer_ports": ",".join(str(p) for p in mspec.get("lateral_ports", [445, 22])),
+                    "peer_interval_ms": sample_int(rng, mspec.get("lateral_gap_ms", [500, 4000])),
+                    "peer_passes": sample_int(rng, mspec.get("lateral_passes", [1, 2])),
+                    "peer_push_bytes": sample_int(rng, mspec.get("tool_bytes", [100000, 5000000])),
                 })
             elif activity == "exfiltration":
                 attack_class = "exfiltration"

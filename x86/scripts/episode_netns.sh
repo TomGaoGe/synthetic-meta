@@ -27,7 +27,8 @@ GW="10.10.1.1"
 # (tport = labeled attack port; aclass = attack class; u* = benign-twin upload
 #  knobs; x* = exfil upload knobs; *mode = drip|bulk; *bb/*bc = bulk bytes/count;
 #  pt = peer targets csv ("-"=none); pp = peer ports csv; pint = probe gap ms;
-#  ppass = sweep passes, 0 = loop for the whole duration [recon/lateral])
+#  ppass = sweep passes, 0 = loop for the whole duration [recon/lateral];
+#  ppush = tool-push bytes, 0 = connect-only [lateral/admin-twin push])
 hosts() {
     python3 - "$PLAN" <<'PY'
 import json, sys
@@ -49,7 +50,8 @@ for h in plan["hosts"]:
           k.get("exfil_mode","drip"), k.get("exfil_bulk_bytes",50000000),
           k.get("exfil_bulk_count",2),
           k.get("peer_targets") or "-", k.get("peer_ports") or "-",
-          k.get("peer_interval_ms",6000), k.get("peer_passes",0))
+          k.get("peer_interval_ms",6000), k.get("peer_passes",0),
+          k.get("peer_push_bytes",0))
 PY
 }
 
@@ -62,7 +64,7 @@ setup() {
     sudo sysctl -qw net.ipv4.conf.all.proxy_arp=1
     sudo sysctl -qw "net.ipv4.conf.${NETA}.proxy_arp=1"
     sudo sysctl -qw net.ipv4.conf.all.rp_filter=2
-    while read -r id ip role tport rpm jit ci cj pb rpc spm aclass uo ui uj xo xi xj umode ubb ubc xmode xbb xbc pt pp pint ppass; do
+    while read -r id ip role tport rpm jit ci cj pb rpc spm aclass uo ui uj xo xi xj umode ubb ubc xmode xbb xbc pt pp pint ppass ppush; do
         local ns vh vn; ns="$(ns_of "$id")"; vh="$(vh_of "$id")"; vn="$(vn_of "$id")"
         sudo ip netns del "$ns" 2>/dev/null || true
         sudo ip link del "$vh" 2>/dev/null || true
@@ -83,7 +85,7 @@ setup() {
 launch() {
     local total="$3" warmup="$4" attack="$5" stop="$6" logdir="$7"
     rm -f "$stop"; mkdir -p "$logdir"
-    while read -r id ip role tport rpm jit ci cj pb rpc spm aclass uo ui uj xo xi xj umode ubb ubc xmode xbb xbc pt pp pint ppass; do
+    while read -r id ip role tport rpm jit ci cj pb rpc spm aclass uo ui uj xo xi xj umode ubb ubc xmode xbb xbc pt pp pint ppass ppush; do
         local ns; ns="$(ns_of "$id")"
         sudo ip netns exec "$ns" env \
             REQUESTS_PER_MIN="$rpm" JITTER_PCT="$jit" \
@@ -97,6 +99,7 @@ launch() {
             EXFIL_MODE="$xmode" EXFIL_OBJECT_BYTES="$xo" EXFIL_INTERVAL_S="$xi" \
             EXFIL_JITTER_PCT="$xj" EXFIL_BULK_BYTES="$xbb" EXFIL_BULK_COUNT="$xbc" \
             PEER_TARGETS="$pt" PEER_PORTS="$pp" PEER_INTERVAL_MS="$pint" PEER_PASSES="$ppass" \
+            PEER_PUSH_BYTES="$ppush" \
             bash "$AGENT" "$role" "$ENDPOINT_IP" "$BENIGN_PORT" "$tport" \
                 "$total" "$warmup" "$attack" "$stop" "${logdir}/${id}" \
             >/dev/null 2>&1 &
@@ -108,7 +111,7 @@ teardown() {
     local stop="$3"
     [[ -n "${stop:-}" ]] && touch "$stop"
     sudo pkill -f host_agent.sh 2>/dev/null || true
-    while read -r id ip role tport rpm jit ci cj pb rpc spm aclass uo ui uj xo xi xj umode ubb ubc xmode xbb xbc pt pp pint ppass; do
+    while read -r id ip role tport rpm jit ci cj pb rpc spm aclass uo ui uj xo xi xj umode ubb ubc xmode xbb xbc pt pp pint ppass ppush; do
         local ns vh; ns="$(ns_of "$id")"; vh="$(vh_of "$id")"
         sudo ip netns exec "$ns" pkill -x chisel 2>/dev/null || true
         sudo ip netns del "$ns" 2>/dev/null || true
