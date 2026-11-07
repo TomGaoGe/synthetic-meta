@@ -17,6 +17,7 @@
 #   ATTACK_CLASS                                        (protocol_tunneling|exfiltration)
 #   CLOUD_UPLOAD_PORT UPLOAD_MODE UPLOAD_OBJECT_BYTES UPLOAD_INTERVAL_S UPLOAD_JITTER_PCT UPLOAD_BULK_BYTES UPLOAD_BULK_COUNT  (benign twin)
 #   CLOUD_EXFIL_PORT  EXFIL_MODE  EXFIL_OBJECT_BYTES  EXFIL_INTERVAL_S  EXFIL_JITTER_PCT  EXFIL_BULK_BYTES  EXFIL_BULK_COUNT   (exfil)
+#   PEER_TARGETS PEER_PORTS PEER_INTERVAL_MS PEER_PASSES   (benign health checks / recon fan-out)
 
 set -uo pipefail
 
@@ -49,6 +50,13 @@ EXFIL_JITTER_PCT="${EXFIL_JITTER_PCT:-50}"
 EXFIL_MODE="${EXFIL_MODE:-drip}"              # drip | bulk
 EXFIL_BULK_BYTES="${EXFIL_BULK_BYTES:-50000000}"
 EXFIL_BULK_COUNT="${EXFIL_BULK_COUNT:-2}"
+# Peer probing to the far-segment target pool. Benign twin = monitoring/health
+# checks (role benign, whole capture); attack = reconnaissance fan-out (role
+# compromised, attack window). "-" / empty = disabled.
+PEER_TARGETS="${PEER_TARGETS:--}"             # csv of target IPs, or "-"
+PEER_PORTS="${PEER_PORTS:--}"                 # csv of ports, or "-"
+PEER_INTERVAL_MS="${PEER_INTERVAL_MS:-6000}"  # gap between probes
+PEER_PASSES="${PEER_PASSES:-0}"               # sweep repetitions, 0 = loop
 
 # ── Benign browsing (background, runs for the whole capture) ─────────────────────
 benign_browse() {
@@ -213,8 +221,58 @@ print(f"upload loop ({port}, {mode}) sent {n} objects", flush=True)
 PY
 }
 
+# -- Peer probing (benign health checks AND recon share this) --------------------
+# Short TCP connect to each target:port (connect, read a little, close), with a
+# gap between probes, repeated PASSES times (0 = loop until DURATION). Benign and
+# recon call this identically; a single probe is the same flow either way. The
+# difference the model must find is HOST-LEVEL: a monitor touches a few known
+# hosts on a schedule; recon touches many (often new) hosts in a burst. Targets
+# are on the far segment, so every probe crosses the sensor.
+peer_probe() {
+    local targets="$1" ports="$2" interval_ms="$3" passes="$4" duration_s="$5"
+    [[ "$targets" == "-" || -z "$targets" || "$ports" == "-" ]] && return 0
+    TGTS="$targets" PORTS="$ports" IVMS="$interval_ms" PASSES="$passes" \
+    DUR="$duration_s" STOP="$STOP_FILE" python3 - <<'PY'
+import os, time, socket, random
+tgts=[t for t in os.environ["TGTS"].split(",") if t]
+ports=[int(p) for p in os.environ["PORTS"].split(",") if p]
+ivms=float(os.environ["IVMS"]); passes=int(os.environ["PASSES"])
+dur=float(os.environ["DUR"]); stop=os.environ["STOP"]
+end=time.time()+dur; n=0; p=0
+def probe(ip, port):
+    s=socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.settimeout(3)
+    try:
+        s.connect((ip, port))              # closed port -> refused (REJ)
+        try: s.recv(256)
+        except OSError: pass
+    except OSError:
+        pass
+    finally:
+        s.close()
+while time.time()<end and not os.path.exists(stop):
+    order=tgts[:]; random.shuffle(order)
+    for ip in order:
+        for port in ports:
+            if time.time()>=end or os.path.exists(stop): break
+            probe(ip, port); n+=1
+            time.sleep(max(0.0, min(ivms/1000.0, end-time.time())))
+    p+=1
+    if passes and p>=passes: break
+print(f"peer probe made {n} connects over {p} pass(es)", flush=True)
+PY
+}
+
 benign_browse >>"${LOG_PREFIX}.benign.log" 2>&1 &
 bpid=$!
+
+# Benign twin for recon/lateral: monitoring/health checks to a managed subset,
+# for the whole capture, on benign hosts.
+ppid=""
+if [[ "$ROLE" == "benign" && "$PEER_TARGETS" != "-" ]]; then
+    peer_probe "$PEER_TARGETS" "$PEER_PORTS" "$PEER_INTERVAL_MS" "$PEER_PASSES" "$TOTAL_S" \
+        >>"${LOG_PREFIX}.peer.log" 2>&1 &
+    ppid=$!
+fi
 
 # Benign twin: legitimate cloud uploads for the WHOLE capture, on every host
 # (incl. compromised). Only runs when the exfil scenario provides a sink.
@@ -230,6 +288,11 @@ if [[ "$ROLE" == "compromised" ]]; then
     sleep "$WARMUP_S"
     if [[ ! -e "$STOP_FILE" ]]; then
         case "$ATTACK_CLASS" in
+            reconnaissance)
+                # scan a broad subset of the far-segment pool, in a burst
+                peer_probe "$PEER_TARGETS" "$PEER_PORTS" "$PEER_INTERVAL_MS" \
+                    "$PEER_PASSES" "$ATTACK_S" >>"${LOG_PREFIX}.recon.log" 2>&1
+                ;;
             exfiltration)
                 # exfil to cloud during the attack window, on the labeled sink
                 upload_loop "$CLOUD_EXFIL_PORT" "$EXFIL_MODE" "$EXFIL_OBJECT_BYTES" \
@@ -249,3 +312,4 @@ fi
 
 wait "$bpid" 2>/dev/null || true
 [[ -n "$upid" ]] && wait "$upid" 2>/dev/null || true
+[[ -n "$ppid" ]] && wait "$ppid" 2>/dev/null || true

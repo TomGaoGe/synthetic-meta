@@ -1,0 +1,64 @@
+# Reconnaissance [T1595 / network service scanning].
+#
+# Shakedown for the far-segment TARGET POOL + the destination-set labeler that
+# Lateral Movement will reuse. A pool of target hosts is stood up on the server
+# segment (10.10.2.0/24) via netns; each compromised client host sweeps a BROAD
+# subset of the pool across several ports in a burst (recon). The benign twin is
+# MONITORING / health checks: benign hosts probe a small MANAGED subset of the
+# same pool, periodically, all capture long.
+#
+# Both use the same "peer probe" (a short TCP connect per target:port); per-flow
+# a single probe is identical. The tell is HOST-LEVEL fan-out: recon touches many
+# (often new) hosts in a burst from a non-monitoring workstation; a monitor
+# touches its known managed set on a schedule. Per-flow features cannot see that
+# -- it needs the phase-2 host-aggregation features (distinct-dst, new-peer frac).
+#
+#   for s in 51 52 53 54 55; do bash scripts/run_episode.sh config/episodes/recon.yaml --seed $s; done
+
+episode:
+  seed: 51
+
+  population:
+    benign_count: 10
+    compromised_count: 3
+
+  ip_pool:
+    cidr: 10.10.1.0/24
+    start: 20
+
+  endpoint: c2
+
+  activity: reconnaissance
+
+  # Far-segment target pool (stood up on the server via scripts/server_netns.sh).
+  targets:
+    count: 12
+    cidr: 10.10.2.0/24
+    start: 30
+    service_ports: [22, 80, 445, 3389, 8080]
+    open_fraction: 0.4        # P(a given service port is open on a target)
+
+  ports:
+    benign: 8080              # cover browsing to the c2 endpoint (benign)
+    tunnel_mismatch: 8443     # (unused here; kept so the c2 still starts chisel)
+    tunnel_match: 8081        # (unused here)
+
+  schedule:
+    warmup_s: 40
+    attack_duration_s: 180
+    cooldown_s: 20
+
+  randomize:
+    benign:
+      requests_per_min: [6, 24]
+      jitter_pct: [20, 60]
+      # benign twin: a monitoring agent health-checking a managed subset
+      managed_count: [3, 6]          # how many pool hosts this host monitors
+      health_ports: [22, 80, 445]    # ports it health-checks
+      health_interval_ms: [4000, 12000]
+    malicious:
+      # recon: sweep a broad subset of the pool across several ports, in a burst
+      recon_fanout: [6, 12]          # how many pool hosts to scan
+      recon_ports: [22, 80, 445, 3389, 8080]
+      recon_gap_ms: [50, 400]        # between probes
+      recon_passes: [1, 3]           # sweep repetitions

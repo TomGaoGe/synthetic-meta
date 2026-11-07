@@ -61,6 +61,23 @@ def main():
     # Which attack the compromised hosts run this episode (default: tunnel).
     activity = str(cfg.get("activity", "tunnel")).lower()
 
+    # Far-segment target pool (recon / lateral movement). Each target gets a
+    # seeded subset of "open" service ports so a scan sees an SF/REJ conn_state
+    # mix. Sampled here so it is recorded in the plan and reproducible.
+    targets = []
+    tcfg = cfg.get("targets")
+    if tcfg:
+        tnet = ipaddress.ip_network(tcfg["cidr"])
+        tstart = int(tcfg["start"])
+        tbase = int(tnet.network_address)
+        svc_ports = list(tcfg.get("service_ports", [22, 80, 445]))
+        open_frac = float(tcfg.get("open_fraction", 0.4))
+        for j in range(int(tcfg["count"])):
+            tip = str(ipaddress.ip_address(tbase + tstart + j))
+            open_ports = [p for p in svc_ports if rng.random() < open_frac]
+            targets.append({"id": f"t{j:02d}", "ip": tip, "open_ports": open_ports})
+    target_ips = [t["ip"] for t in targets]
+
     rnd = cfg["randomize"]
     bspec = rnd["benign"]
     mspec = rnd["malicious"]
@@ -90,10 +107,33 @@ def main():
                 "upload_bulk_bytes": sample_int(rng, bspec.get("upload_bulk_bytes", [20000000, 200000000])),
                 "upload_bulk_count": sample_int(rng, bspec.get("upload_bulk_count", [1, 4])),
             })
+        # Benign twin for the recon/lateral scenarios: a monitoring agent that
+        # health-checks a MANAGED subset of the target pool, periodically, for the
+        # whole capture. peer_passes=0 means "loop until the capture ends".
+        if target_ips and activity in ("reconnaissance", "lateral_movement") and role == "benign":
+            m = min(len(target_ips), sample_int(rng, bspec.get("managed_count", [3, 6])))
+            managed = rng.sample(target_ips, m)
+            knobs.update({
+                "peer_targets": ",".join(managed),
+                "peer_ports": ",".join(str(p) for p in bspec.get("health_ports", [22, 80, 445])),
+                "peer_interval_ms": sample_int(rng, bspec.get("health_interval_ms", [4000, 12000])),
+                "peer_passes": 0,
+            })
         attack_class = "benign"
         attack_port = 0
         if role == "compromised":
-            if activity == "exfiltration":
+            if activity == "reconnaissance":
+                attack_class = "reconnaissance"
+                attack_port = 0  # recon sweeps many ports; labeled by dst-in-pool
+                f = min(len(target_ips), sample_int(rng, mspec.get("recon_fanout", [6, 12])))
+                swept = rng.sample(target_ips, f) if target_ips else []
+                knobs.update({
+                    "peer_targets": ",".join(swept),
+                    "peer_ports": ",".join(str(p) for p in mspec.get("recon_ports", [22, 80, 445])),
+                    "peer_interval_ms": sample_int(rng, mspec.get("recon_gap_ms", [50, 400])),
+                    "peer_passes": sample_int(rng, mspec.get("recon_passes", [1, 3])),
+                })
+            elif activity == "exfiltration":
                 attack_class = "exfiltration"
                 attack_port = cloud_exfil_port
                 x_bulk = rng.random() < float(mspec.get("bulk_fraction", 0.5))
@@ -136,6 +176,7 @@ def main():
         "ports": {"benign": benign_port, "tunnel_mismatch": tunnel_mismatch_port,
                   "tunnel_match": tunnel_match_port,
                   "cloud_upload": cloud_upload_port, "cloud_exfil": cloud_exfil_port},
+        "targets": targets,
         "schedule": {
             "warmup_s": int(cfg["schedule"]["warmup_s"]),
             "attack_duration_s": int(cfg["schedule"]["attack_duration_s"]),

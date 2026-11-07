@@ -55,6 +55,7 @@ TUNNEL_PORT="$(pget "$TMP_PLAN" "['ports']['tunnel_mismatch']")"
 TUNNEL_MATCH_PORT="$(pget "$TMP_PLAN" "['ports'].get('tunnel_match',8081)")"
 CLOUD_UPLOAD_PORT="$(pget "$TMP_PLAN" "['ports'].get('cloud_upload',0)")"
 CLOUD_EXFIL_PORT="$(pget "$TMP_PLAN" "['ports'].get('cloud_exfil',0)")"
+N_TARGETS="$(python3 -c "import json;print(len(json.load(open('$TMP_PLAN')).get('targets',[])))")"
 WARMUP_S="$(pget "$TMP_PLAN" "['schedule']['warmup_s']")"
 ATTACK_S="$(pget "$TMP_PLAN" "['schedule']['attack_duration_s']")"
 COOLDOWN_S="$(pget "$TMP_PLAN" "['schedule']['cooldown_s']")"
@@ -83,11 +84,18 @@ scp -q -F "$SSH_CONFIG" "${SCRIPTS_DIR}/episode_netns.sh" "client:~/episode_netn
 scp -q -F "$SSH_CONFIG" "$PLAN" "client:${REMOTE_PLAN#\~/}"
 scp -q -F "$SSH_CONFIG" "${REPO_ROOT}/activities/benign/content_server.py" "${ENDPOINT}:~/content_server.py"
 scp -q -F "$SSH_CONFIG" "${REPO_ROOT}/activities/malicious/c2_endpoint.sh" "${ENDPOINT}:~/c2_endpoint.sh"
+if [[ "$N_TARGETS" -gt 0 ]]; then
+    log_info "Deploying target pool (${N_TARGETS} hosts) to the server..."
+    scp -q -F "$SSH_CONFIG" "${SCRIPTS_DIR}/server_netns.sh" "server:~/server_netns.sh"
+    scp -q -F "$SSH_CONFIG" "${REPO_ROOT}/activities/benign/target_listener.py" "server:~/target_listener.py"
+    scp -q -F "$SSH_CONFIG" "$PLAN" "server:${REMOTE_PLAN#\~/}"
+fi
 
 cleanup() {
     log_info "Cleaning up episode..."
     ssh_do client "bash ~/episode_netns.sh teardown ${REMOTE_PLAN} ${STOP_FILE}" || true
     ssh_do "$ENDPOINT" "bash ~/c2_endpoint.sh stop" || true
+    [[ "$N_TARGETS" -gt 0 ]] && ssh_do server "bash ~/server_netns.sh teardown ${REMOTE_PLAN}" || true
     bash "${SCRIPTS_DIR}/stop_zeek_router.sh" || true
 }
 trap cleanup EXIT
@@ -95,6 +103,10 @@ trap cleanup EXIT
 # ── Build namespaces + start endpoint and sensor ───────────────────────────────────
 log_info "Building host namespaces on the client..."
 ssh_do client "bash ~/episode_netns.sh setup ${REMOTE_PLAN}"
+if [[ "$N_TARGETS" -gt 0 ]]; then
+    log_info "Building target pool on the server..."
+    ssh_do server "bash ~/server_netns.sh setup ${REMOTE_PLAN}"
+fi
 ssh_do "$ENDPOINT" "bash ~/c2_endpoint.sh start ${BENIGN_PORT} ${TUNNEL_PORT} ${TUNNEL_MATCH_PORT} ${CLOUD_UPLOAD_PORT} ${CLOUD_EXFIL_PORT}"
 ZEEK_FILTER="net 10.10.0.0/16" bash "${SCRIPTS_DIR}/run_zeek_router.sh"
 
@@ -114,6 +126,7 @@ sleep "$(( TOTAL_S + 10 ))"
 # ── Stop + collect ─────────────────────────────────────────────────────────────────
 ssh_do client "bash ~/episode_netns.sh teardown ${REMOTE_PLAN} ${STOP_FILE}" || log_warn "teardown non-zero"
 ssh_do "$ENDPOINT" "bash ~/c2_endpoint.sh stop" || true
+[[ "$N_TARGETS" -gt 0 ]] && ssh_do server "bash ~/server_netns.sh teardown ${REMOTE_PLAN}" || true
 sleep 2
 bash "${SCRIPTS_DIR}/stop_zeek_router.sh"
 trap - EXIT

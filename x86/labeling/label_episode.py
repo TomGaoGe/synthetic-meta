@@ -81,6 +81,9 @@ def main():
     win = plan.get("attack_window", {})
     w_start, w_end = win.get("start"), win.get("end")
     by_ip = {h["ip"]: h for h in plan["hosts"]}
+    # Peer-to-peer scenarios (recon / lateral movement) have valid destinations
+    # beyond the single endpoint: the far-segment target pool.
+    target_ips = {t["ip"] for t in plan.get("targets", [])}
 
     conns = load_json_log(Path(args.logs) / "conn.log")
 
@@ -96,22 +99,29 @@ def main():
         dport = c.get("id.resp_p")
         ts = c.get("ts")
         host = by_ip.get(src)
-        if host is None or dst != endpoint:
+        to_target = dst in target_ips
+        if host is None or (dst != endpoint and not to_target):
             unrelated += 1
             continue
 
-        # A flow is an attack flow when it leaves a compromised host to the
-        # endpoint on that host's labeled attack port, inside the attack window.
-        # The class is whatever attack this host ran (protocol_tunneling,
-        # exfiltration, ...). Everything else — including the host's own benign
-        # browsing/uploads — is benign. Port/IP are used only for labeling here
-        # and are excluded from the feature columns.
-        is_attack = (
-            host["role"] == "compromised"
-            and host["tunnel_port"] and dport == host["tunnel_port"]
-            and w_start is not None and ts is not None
-            and w_start <= ts <= w_end
+        # A flow is an attack flow when it leaves a compromised host, inside the
+        # attack window, as that host's attack. Two shapes:
+        #   endpoint attacks (tunnel/exfil) — to the endpoint on the labeled port;
+        #   peer attacks (recon/lateral)    — to any host in the target pool.
+        # The class is whatever attack this host ran. Everything else — including
+        # the host's own benign browsing/uploads and benign hosts' health checks
+        # to targets — is benign. IPs/ports are used only for labeling here and
+        # are excluded from the feature columns.
+        in_window = (w_start is not None and ts is not None and w_start <= ts <= w_end)
+        is_endpoint_attack = (
+            host["role"] == "compromised" and in_window
+            and host["tunnel_port"] and dst == endpoint and dport == host["tunnel_port"]
         )
+        is_peer_attack = (
+            host["role"] == "compromised" and in_window and to_target
+            and host.get("attack_class") in ("reconnaissance", "lateral_movement")
+        )
+        is_attack = is_endpoint_attack or is_peer_attack
         flow_label = host.get("attack_class", "protocol_tunneling") if is_attack else "benign"
 
         row = {k: c.get(k) for k in FEATURE_FIELDS}
