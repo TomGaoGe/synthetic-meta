@@ -1,0 +1,24 @@
+# Exfiltration to cloud in the full benign world [Phase 3 increment 2].
+# Turns on the labeled exfil sink (cloud_exfil) and exfils to it during the window,
+# on top of the constant benign substrate from _benign_world.yaml — so the exfil
+# host must be told apart from the legitimate 'backup' hosts pushing big archives
+# to the (identical-looking) benign cloud_upload sink in every episode.
+#
+#   for s in 31 32 33 34 35; do bash scripts/run_episode.sh config/episodes/world-exfil.yaml --seed $s; done
+extends: _benign_world.yaml
+
+episode:
+  activity: exfiltration
+  ports:
+    cloud_exfil: 8083                  # labeled exfil sink (identical to cloud_upload)
+  randomize:
+    malicious:
+      # exfil to cloud [T1567.002]; reality-gap knobs = size + timing. Ranges
+      # OVERLAP the benign backup/upload shapes so neither a single flow nor the
+      # drip/bulk shape gives it away. Each exfil host is randomly drip or bulk.
+      bulk_fraction: 0.5
+      exfil_object_bytes: [50000, 5000000]
+      exfil_interval_s: [20, 90]
+      exfil_jitter_pct: [30, 80]
+      exfil_bulk_bytes: [20000000, 200000000]
+      exfil_bulk_count: [1, 4]

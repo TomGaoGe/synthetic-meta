@@ -82,8 +82,14 @@ def main():
     w_start, w_end = win.get("start"), win.get("end")
     by_ip = {h["ip"]: h for h in plan["hosts"]}
     # Peer-to-peer scenarios (recon / lateral movement) have valid destinations
-    # beyond the single endpoint: the far-segment target pool.
+    # beyond the single endpoint: the far-segment target pool. `target_ips` keeps
+    # every target (incl. pinned infra like the mail server) so their flows are
+    # recognised and labeled benign rather than skipped as unrelated; `pool_ips`
+    # is the attackable pool only (pinned infra excluded), used to label the
+    # pool-directed chain/recon/lateral stages — so a benign mail poll during an
+    # attack window is never mislabeled as a pool attack.
     target_ips = {t["ip"] for t in plan.get("targets", [])}
+    pool_ips = {t["ip"] for t in plan.get("targets", []) if not t.get("pinned")}
 
     conns = load_json_log(Path(args.logs) / "conn.log")
 
@@ -112,17 +118,38 @@ def main():
         # the host's own benign browsing/uploads and benign hosts' health checks
         # to targets — is benign. IPs/ports are used only for labeling here and
         # are excluded from the feature columns.
-        in_window = (w_start is not None and ts is not None and w_start <= ts <= w_end)
-        is_endpoint_attack = (
-            host["role"] == "compromised" and in_window
-            and host["tunnel_port"] and dst == endpoint and dport == host["tunnel_port"]
-        )
-        is_peer_attack = (
-            host["role"] == "compromised" and in_window and to_target
-            and host.get("attack_class") in ("reconnaissance", "lateral_movement")
-        )
-        is_attack = is_endpoint_attack or is_peer_attack
-        flow_label = host.get("attack_class", "protocol_tunneling") if is_attack else "benign"
+        # full_chain: one compromised host runs several stages in sequence, so the
+        # label is whichever stage's absolute window contains ts AND whose
+        # destination set the flow matches. Endpoint/cloud stages also require the
+        # stage port (so the host's own benign browse/upload to the endpoint during
+        # a stage window is NOT caught); pool stages match any pool target.
+        if host["role"] == "compromised" and host.get("attack_class") == "full_chain":
+            flow_label = "benign"
+            for s in host.get("knobs", {}).get("stages", []):
+                a, b = s.get("abs_start"), s.get("abs_end")
+                if a is None or ts is None or not (a <= ts <= b):
+                    continue
+                dc = s.get("dst_class")
+                if dc in ("endpoint", "cloud"):
+                    sp = s.get("port")
+                    if dst == endpoint and (not sp or dport == sp):
+                        flow_label = s["class"]; break
+                elif dc == "pool":
+                    if dst in pool_ips:
+                        flow_label = s["class"]; break
+            is_attack = flow_label != "benign"
+        else:
+            in_window = (w_start is not None and ts is not None and w_start <= ts <= w_end)
+            is_endpoint_attack = (
+                host["role"] == "compromised" and in_window
+                and host["tunnel_port"] and dst == endpoint and dport == host["tunnel_port"]
+            )
+            is_peer_attack = (
+                host["role"] == "compromised" and in_window and dst in pool_ips
+                and host.get("attack_class") in ("reconnaissance", "lateral_movement")
+            )
+            is_attack = is_endpoint_attack or is_peer_attack
+            flow_label = host.get("attack_class", "protocol_tunneling") if is_attack else "benign"
 
         row = {k: c.get(k) for k in FEATURE_FIELDS}
         row.update(derive(c))

@@ -15,6 +15,7 @@ set -uo pipefail
 
 CMD="${1:?setup|launch|teardown}"; PLAN="${2:?plan.json}"
 AGENT="${HOME}/host_agent.sh"
+LISTENER="${HOME}/target_listener.py"   # Phase-2 invisible targets (client segment)
 
 # lab NIC = the interface holding the client's lab-segment address (10.10.1.2).
 NETA="$(ip -o -4 addr show | awk '/ 10\.10\.1\.2\//{print $2; exit}')"
@@ -31,10 +32,12 @@ GW="10.10.1.1"
 #  ppush = tool-push bytes, 0 = connect-only [lateral/admin-twin push])
 hosts() {
     python3 - "$PLAN" <<'PY'
-import json, sys
+import json, sys, base64
 plan=json.load(open(sys.argv[1]))
 for h in plan["hosts"]:
     k=h["knobs"]
+    stages=k.get("stages")
+    sb64=base64.b64encode(json.dumps(stages).encode()).decode() if stages else "-"
     print(h["id"], h["ip"], h["role"], h["tunnel_port"],
           k.get("requests_per_min",12), k.get("jitter_pct",40),
           k.get("check_in_interval_s",30), k.get("c2_jitter_pct",20),
@@ -51,7 +54,9 @@ for h in plan["hosts"]:
           k.get("exfil_bulk_count",2),
           k.get("peer_targets") or "-", k.get("peer_ports") or "-",
           k.get("peer_interval_ms",6000), k.get("peer_passes",0),
-          k.get("peer_push_bytes",0))
+          k.get("peer_push_bytes",0),
+          k.get("mail_poll_interval_s",0), sb64,
+          k.get("dns_interval_s",0))
 PY
 }
 
@@ -59,12 +64,32 @@ ns_of() { echo "ns-$1"; }      # netns name from host id
 vh_of() { echo "vh-$1"; }      # root-side veth (<=15 chars: vh-h00)
 vn_of() { echo "vn-$1"; }      # ns-side veth
 
+# Phase-2 INVISIBLE targets: targets the planner placed on the client segment
+# (segment=="client"). The client VM hosts them exactly like the server hosts the
+# visible pool, so an attacker->target hop is forwarded locally between veths and
+# never egresses to the router — the Zeek sensor never sees it. Emits
+# "id ip open_ports_csv" ("-" = none). Older plans (no segment field) emit nothing.
+client_targets() {
+    python3 - "$PLAN" <<'PY'
+import json, sys
+plan=json.load(open(sys.argv[1]))
+for t in plan.get("targets", []):
+    if t.get("segment") != "client":
+        continue
+    ports=",".join(str(p) for p in t.get("open_ports", [])) or "-"
+    print(t["id"], t["ip"], ports)
+PY
+}
+tns_of() { echo "tns-$1"; }    # invisible-target netns name
+tth_of() { echo "th-$1"; }     # root-side veth
+ttn_of() { echo "tn-$1"; }     # ns-side veth
+
 setup() {
     sudo sysctl -qw net.ipv4.ip_forward=1
     sudo sysctl -qw net.ipv4.conf.all.proxy_arp=1
     sudo sysctl -qw "net.ipv4.conf.${NETA}.proxy_arp=1"
     sudo sysctl -qw net.ipv4.conf.all.rp_filter=2
-    while read -r id ip role tport rpm jit ci cj pb rpc spm aclass uo ui uj xo xi xj umode ubb ubc xmode xbb xbc pt pp pint ppass ppush; do
+    while read -r id ip role tport rpm jit ci cj pb rpc spm aclass uo ui uj xo xi xj umode ubb ubc xmode xbb xbc pt pp pint ppass ppush mpoll stagesb64 dinterval; do
         local ns vh vn; ns="$(ns_of "$id")"; vh="$(vh_of "$id")"; vn="$(vn_of "$id")"
         sudo ip netns del "$ns" 2>/dev/null || true
         sudo ip link del "$vh" 2>/dev/null || true
@@ -80,12 +105,42 @@ setup() {
         sudo ip netns exec "$ns" ip route add default dev "$vn"
     done < <(hosts)
     echo "setup: $(hosts | wc -l | tr -d ' ') namespaces on ${NETA}"
+
+    # Invisible (client-segment) targets: same routed + proxy-ARP netns as a host,
+    # but running target_listener.py on its open ports instead of a host agent.
+    local nt=0
+    while read -r id ip ports; do
+        local tns tvh tvn; tns="$(tns_of "$id")"; tvh="$(tth_of "$id")"; tvn="$(ttn_of "$id")"
+        sudo ip netns del "$tns" 2>/dev/null || true
+        sudo ip link del "$tvh" 2>/dev/null || true
+        sudo ip netns add "$tns"
+        sudo ip link add "$tvh" type veth peer name "$tvn"
+        sudo ip link set "$tvn" netns "$tns"
+        sudo ip link set "$tvh" up
+        sudo sysctl -qw "net.ipv4.conf.${tvh}.proxy_arp=1"
+        sudo ip route replace "${ip}/32" dev "$tvh"
+        sudo ip netns exec "$tns" ip link set lo up
+        sudo ip netns exec "$tns" ip link set "$tvn" up
+        sudo ip netns exec "$tns" ip addr add "${ip}/32" dev "$tvn"
+        sudo ip netns exec "$tns" ip route add default dev "$tvn"
+        if [[ "$ports" != "-" ]]; then
+            IFS=',' read -ra plist <<< "$ports"
+            for p in "${plist[@]}"; do
+                sudo ip netns exec "$tns" python3 "$LISTENER" "$p" >/dev/null 2>&1 &
+            done
+        fi
+        nt=$((nt+1))
+    done < <(client_targets)
+    if [[ "$nt" -gt 0 ]]; then
+        echo "setup: ${nt} invisible (client-segment) targets on ${NETA}"
+    fi
+    return 0   # never let the conditional echo above become setup()'s exit status
 }
 
 launch() {
     local total="$3" warmup="$4" attack="$5" stop="$6" logdir="$7"
     rm -f "$stop"; mkdir -p "$logdir"
-    while read -r id ip role tport rpm jit ci cj pb rpc spm aclass uo ui uj xo xi xj umode ubb ubc xmode xbb xbc pt pp pint ppass ppush; do
+    while read -r id ip role tport rpm jit ci cj pb rpc spm aclass uo ui uj xo xi xj umode ubb ubc xmode xbb xbc pt pp pint ppass ppush mpoll stagesb64 dinterval; do
         local ns; ns="$(ns_of "$id")"
         sudo ip netns exec "$ns" env \
             REQUESTS_PER_MIN="$rpm" JITTER_PCT="$jit" \
@@ -100,6 +155,10 @@ launch() {
             EXFIL_JITTER_PCT="$xj" EXFIL_BULK_BYTES="$xbb" EXFIL_BULK_COUNT="$xbc" \
             PEER_TARGETS="$pt" PEER_PORTS="$pp" PEER_INTERVAL_MS="$pint" PEER_PASSES="$ppass" \
             PEER_PUSH_BYTES="$ppush" \
+            MAIL_IP="${MAIL_IP:--}" MAIL_PORT="${MAIL_PORT:-143}" \
+            MAIL_POLL_INTERVAL_S="$mpoll" STAGES_B64="$stagesb64" \
+            DNS_RESOLVER_IP="${DNS_RESOLVER_IP:--}" DNS_PORT="${DNS_PORT:-53}" \
+            DNS_INTERVAL_S="$dinterval" DNS_DOMAINS="${DNS_DOMAINS:-www.example.com}" \
             bash "$AGENT" "$role" "$ENDPOINT_IP" "$BENIGN_PORT" "$tport" \
                 "$total" "$warmup" "$attack" "$stop" "${logdir}/${id}" \
             >/dev/null 2>&1 &
@@ -111,13 +170,21 @@ teardown() {
     local stop="$3"
     [[ -n "${stop:-}" ]] && touch "$stop"
     sudo pkill -f host_agent.sh 2>/dev/null || true
-    while read -r id ip role tport rpm jit ci cj pb rpc spm aclass uo ui uj xo xi xj umode ubb ubc xmode xbb xbc pt pp pint ppass ppush; do
+    while read -r id ip role tport rpm jit ci cj pb rpc spm aclass uo ui uj xo xi xj umode ubb ubc xmode xbb xbc pt pp pint ppass ppush mpoll stagesb64 dinterval; do
         local ns vh; ns="$(ns_of "$id")"; vh="$(vh_of "$id")"
         sudo ip netns exec "$ns" pkill -x chisel 2>/dev/null || true
         sudo ip netns del "$ns" 2>/dev/null || true
         sudo ip link del "$vh" 2>/dev/null || true
         sudo ip route del "${ip}/32" dev "$vh" 2>/dev/null || true
     done < <(hosts)
+    # Invisible (client-segment) targets.
+    while read -r id ip ports; do
+        local tns tvh; tns="$(tns_of "$id")"; tvh="$(tth_of "$id")"
+        sudo ip netns exec "$tns" pkill -f target_listener.py 2>/dev/null || true
+        sudo ip netns del "$tns" 2>/dev/null || true
+        sudo ip link del "$tvh" 2>/dev/null || true
+        sudo ip route del "${ip}/32" dev "$tvh" 2>/dev/null || true
+    done < <(client_targets)
     echo "teardown: removed namespaces"
 }
 

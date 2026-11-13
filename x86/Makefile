@@ -160,7 +160,7 @@ episode: ## Run a multi-host episode (many benign + few compromised) → per-flo
 
 .PHONY: episode-sweep
 episode-sweep: ## Run several seeded episodes back-to-back (CONFIG=... SEEDS="11 12 ...")
-	@config="$(or $(CONFIG),config/episodes/match.yaml)"; \
+	@config="$(or $(CONFIG),config/episodes/world-tunnel.yaml)"; \
 	seeds="$(or $(SEEDS),11 12 13 14 15)"; \
 	echo "Episode sweep: $$config seeds [$$seeds]"; \
 	for s in $$seeds; do \

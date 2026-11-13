@@ -1,0 +1,24 @@
+# Long-form SHOWCASE of the full kill chain — a single ~2-hour episode.
+#
+# Same scenario as world-chain.yaml (one compromised host walks the whole chain:
+# phish → initial_access → C2 → recon → credential_access → lateral → exfil), but
+# stretched to a realistic ~2h day: a long benign context with the attack as a
+# bounded burst inside it, each stage running for ~15 min. This is the narrative
+# demo, not a training-set episode — run ONE of these, not a sweep, because a 2h
+# episode takes ~2h of wall-clock capture.
+#
+#   bash scripts/run_episode.sh config/episodes/world-chain-showcase.yaml --seed 91
+extends: world-chain.yaml
+
+episode:
+  # ~2h: 20 min of benign warmup, a 90 min chain, 10 min cooldown. Six stages over
+  # 90 min ≈ 15 min each — slow, deliberate, like a real intrusion unfolding.
+  schedule:
+    warmup_s: 1200
+    attack_duration_s: 5400
+    cooldown_s: 600
+
+  # A single attacker for a clean, legible story (the ML worlds use 5% of 100).
+  population:
+    benign_count: 29
+    compromised_count: 1

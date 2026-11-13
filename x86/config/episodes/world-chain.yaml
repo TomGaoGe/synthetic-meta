@@ -1,0 +1,99 @@
+# Full attack chain in the full benign world [phishing entry → post-compromise].
+#
+# One compromised host walks the whole kill chain IN SEQUENCE during the attack
+# window, on top of the constant benign substrate from _benign_world.yaml:
+#
+#   phish delivered to the mail server     (UNLABELED — a phish SMTP flow looks
+#                                           exactly like legitimate mail)
+#   1 initial_access     click + payload download from the attacker web host
+#   2 command_and_control quiet HTTP beacons to the attacker
+#   3 reconnaissance      broad scan of the far-segment target pool
+#   4 credential_access   repeated short connects to ONE victim target's auth port
+#   5 lateral_movement    connect + tool push to that same victim target
+#   6 exfiltration        bulk upload to the cloud sink
+#
+# Unlike the single-attack worlds, labeling is per-STAGE: a compromised host's
+# flow is labeled by which stage's time sub-window it falls in (and a destination
+# check), so one host produces several attack classes plus its own benign cover.
+# This is the scenario that reproduces the reference's single-attacker kill-chain
+# story, while keeping our crowd of benign lookalikes.
+#
+#   for s in 81 82 83 84 85 86; do bash scripts/run_episode.sh config/episodes/world-chain.yaml --seed $s; done
+extends: _benign_world.yaml
+
+episode:
+  activity: full_chain
+
+  ports:
+    cloud_exfil: 8083                  # labeled exfil sink (chain stage 6)
+    payload: 8084                      # attacker web host: payload download (stage 1)
+
+  # Mail server for this scenario: a pinned always-on host on the server segment
+  # that EVERY host polls periodically ("everyone checks mail") — the benign mail
+  # substrate the phishing click has to blend into. It is also the delivery point
+  # for the phish, but a phish email is indistinguishable from legitimate mail at
+  # the flow level, so the delivery is NOT labeled; the detectable chain begins at
+  # the click (initial_access). Hosted as a fixed-IP target netns. Kept in this
+  # world (not the shared substrate) so the other four worlds' seeded plans are
+  # byte-for-byte unchanged.
+  mail:
+    ip: 10.10.2.25
+    poll_port: 143            # IMAP-ish: the port every host polls to "check mail"
+    open_ports: [25, 143]     # 25 = SMTP delivery, 143 = IMAP retrieval
+    poll_interval_s: [20, 60]
+
+  # Moderate window for the ML set: ~35 min, with a longer attack span than the
+  # single-attack worlds because the chain fits six stages back-to-back. The long
+  # (~2h) showcase run is world-chain-showcase.yaml.
+  schedule:
+    warmup_s: 600
+    attack_duration_s: 1200
+    cooldown_s: 300
+
+  randomize:
+    malicious:
+      # The ordered stages. `stages` lists which run (in this order) and their
+      # relative weight = share of the attack window each gets. Per-stage knobs
+      # below shape each stage's traffic; ranges deliberately OVERLAP the benign
+      # archetypes (download≈software pull, recon≈dev fan-out, cred≈logins,
+      # lateral≈admin push, exfil≈backup) so no single stage is a free tell.
+      stages: [initial_access, command_and_control, reconnaissance, credential_access, lateral_movement, exfiltration]
+      stage_weights: [1, 2, 2, 2, 1, 2]
+      stage_gap_s: [2, 6]              # idle gap between consecutive stages
+
+      # 1 initial_access — fetch a payload from the attacker web host (the click).
+      # A download is response-heavy (resp_bytes >> orig_bytes), the inverse of an
+      # upload, overlapping ordinary software/content downloads.
+      download_bytes: [200000, 4000000]
+      download_count: [1, 3]
+
+      # 2 command_and_control — reuse the quiet plain-HTTP beacon (service=http,
+      # small payloads; the tell is the regular check-in rhythm).
+      check_in_interval_s: [15, 45]
+      jitter_pct: [10, 40]
+      payload_bytes: [128, 1024]
+      requests_per_checkin: [2, 6]
+
+      # 3 reconnaissance — broad scan of the pool (overlaps dev/admin fan-out).
+      recon_fanout: [6, 12]
+      recon_ports: [22, 80, 445, 3389, 8080]
+      recon_gap_ms: [50, 400]
+      recon_passes: [1, 2]
+
+      # 4 credential_access — brute-force ONE chosen victim target on an auth port:
+      # many short connect/try/close sessions (overlaps a user mistyping a password
+      # a few times, but at far higher volume = the host-level tell).
+      cred_ports: [22, 445, 3389]       # pick one as the login service
+      cred_attempts: [40, 120]
+      cred_gap_ms: [100, 600]
+
+      # 5 lateral_movement — move to that same victim: connect (T1021) + push a
+      # tool (T1570). Overlaps an admin patch/agent push.
+      lateral_ports: [445, 22]
+      tool_bytes: [100000, 5000000]
+      lateral_gap_ms: [500, 4000]
+      lateral_passes: [1, 2]
+
+      # 6 exfiltration — bulk upload to the cloud sink (overlaps backup archives).
+      exfil_bulk_bytes: [20000000, 200000000]
+      exfil_bulk_count: [1, 4]

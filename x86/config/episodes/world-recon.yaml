@@ -1,0 +1,16 @@
+# Reconnaissance in the full benign world [Phase 3 increment 2].
+# The recon sweep on top of the constant benign substrate from _benign_world.yaml,
+# so the scanner must be told apart from legitimate high-fan-out devs/admins that
+# are present in EVERY episode.
+#
+#   for s in 51 52 53 54 55; do bash scripts/run_episode.sh config/episodes/world-recon.yaml --seed $s; done
+extends: _benign_world.yaml
+
+episode:
+  activity: reconnaissance
+  randomize:
+    malicious:
+      recon_fanout: [6, 12]            # how many pool hosts to scan
+      recon_ports: [22, 80, 445, 3389, 8080]
+      recon_gap_ms: [50, 400]
+      recon_passes: [1, 3]

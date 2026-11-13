@@ -1,0 +1,769 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Synthetic Cyber Range</title>
+<meta name="description" content="An interactive walkthrough of a synthetic cyber range that generates labeled network data to train early, host-level detection of four kinds of attacker — each paired with a benign look-alike.">
+<style>
+  /* Layout: single reading column; an interactive network diagram as the anchor,
+     to-scale SVG charts, and semantic benign/malicious coding throughout. */
+  :root{
+    --bg:#f5f7f9; --surface:#ffffff; --surface-2:#eceff4; --fg:#161a20;
+    --muted:#586372; --border:#d7dde6; --grid:rgba(15,25,40,.08);
+    --accent:#0d7d88; --benign:#128a6f; --malicious:#c24a1e; --sensor:#7b5cff;
+    --target:#2a6fd6;
+    --shadow:0 1px 2px rgba(10,20,35,.06),0 6px 20px rgba(10,20,35,.06);
+    --f-display:"Archivo","Helvetica Neue",system-ui,sans-serif;
+    --f-body:"IBM Plex Sans",system-ui,sans-serif;
+    --f-mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,monospace;
+    --maxw:72rem; --col:40rem;
+  }
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+    --bg:#0c1016; --surface:#141a22; --surface-2:#1b222c; --fg:#e7edf4;
+    --muted:#95a2b3; --border:#28313d; --grid:rgba(255,255,255,.08);
+    --accent:#35c3ce; --benign:#39cf9b; --malicious:#ff8255; --sensor:#9d86ff;
+    --target:#5f9bff;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 28px rgba(0,0,0,.45);
+    color-scheme:dark;
+  }}
+  :root[data-theme="dark"]{
+    --bg:#0c1016; --surface:#141a22; --surface-2:#1b222c; --fg:#e7edf4;
+    --muted:#95a2b3; --border:#28313d; --grid:rgba(255,255,255,.08);
+    --accent:#35c3ce; --benign:#39cf9b; --malicious:#ff8255; --sensor:#9d86ff;
+    --target:#5f9bff;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 28px rgba(0,0,0,.45);
+    color-scheme:dark;
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--fg);font-family:var(--f-body);line-height:1.6;
+    font-size:16px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding-inline:20px;padding-block:0}
+  .col{max-width:var(--col)}
+  h1,h2,h3{font-family:var(--f-display);text-wrap:balance;line-height:1.12;margin:0}
+  h2{font-size:clamp(1.5rem,3.6vw,2.1rem);font-weight:800;letter-spacing:-.01em}
+  h3{font-size:1.12rem;font-weight:700}
+  p{margin:.6em 0}
+  a{color:var(--accent)}
+  .mono{font-family:var(--f-mono)}
+  .eyebrow{font-family:var(--f-mono);font-size:.74rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  .muted{color:var(--muted)}
+  code{font-family:var(--f-mono);background:var(--surface-2);padding:.08em .4em;
+    border-radius:5px;font-size:.88em}
+
+  /* top bar */
+  header.bar{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;
+    background:color-mix(in srgb,var(--bg) 86%,transparent);
+    backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+  .bar .wrap{display:flex;align-items:center;gap:16px;min-height:56px;flex-wrap:wrap}
+  .brand{font-family:var(--f-display);font-weight:800;letter-spacing:-.01em;font-size:1.02rem}
+  .brand .dot{color:var(--malicious)}
+  nav.links{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+  nav.links a{font-size:.82rem;color:var(--muted);text-decoration:none;padding:5px 9px;
+    border-radius:7px}
+  nav.links a:hover{background:var(--surface-2);color:var(--fg)}
+  .themebtn{font:inherit;font-size:.8rem;cursor:pointer;background:var(--surface);
+    color:var(--fg);border:1px solid var(--border);border-radius:7px;padding:5px 10px}
+
+  section{padding-block:clamp(2.6rem,6vw,4.2rem);border-bottom:1px solid var(--border)}
+  .lead{font-size:clamp(1.05rem,2.2vw,1.22rem)}
+
+  /* hero */
+  .hero h1{font-size:clamp(2.1rem,6.4vw,3.6rem);font-weight:800;letter-spacing:-.025em}
+  .hero .sub{font-size:clamp(1.05rem,2.4vw,1.3rem);color:var(--muted);max-width:40rem;margin-top:.7rem}
+  .pill-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:1.4rem}
+  .pill{font-family:var(--f-mono);font-size:.74rem;border:1px solid var(--border);
+    background:var(--surface);border-radius:999px;padding:5px 11px;color:var(--muted)}
+
+  .grid{display:grid;gap:18px}
+  @media(min-width:720px){.g3{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:1fr 1fr}
+    .g4{grid-template-columns:repeat(4,1fr)}}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;
+    padding:20px;box-shadow:var(--shadow)}
+  .card h3{margin-bottom:.3rem}
+  .num{font-family:var(--f-display);font-weight:800;font-size:2rem;line-height:1;
+    font-variant-numeric:tabular-nums}
+  .num.b{color:var(--benign)} .num.m{color:var(--malicious)} .num.a{color:var(--accent)}
+  .cap{font-size:.85rem;color:var(--muted)}
+
+  /* diagram */
+  .stage{background:var(--surface);border:1px solid var(--border);border-radius:16px;
+    padding:14px;box-shadow:var(--shadow)}
+  .toggle{display:inline-flex;background:var(--surface-2);border:1px solid var(--border);
+    border-radius:10px;padding:4px;gap:4px;flex-wrap:wrap}
+  .toggle button{font:inherit;font-weight:600;font-size:.88rem;cursor:pointer;border:0;
+    background:transparent;color:var(--muted);padding:8px 13px;border-radius:7px;display:flex;
+    align-items:center;gap:8px}
+  .toggle button[aria-pressed="true"]{background:var(--surface);color:var(--fg);
+    box-shadow:0 1px 2px rgba(0,0,0,.12)}
+  .swatch{width:10px;height:10px;border-radius:50%}
+  .readout{display:grid;gap:10px;margin-top:14px}
+  @media(min-width:720px){.readout{grid-template-columns:1fr 1fr}}
+  .ro{border:1px solid var(--border);border-radius:11px;padding:13px 15px;background:var(--surface-2)}
+  .ro .k{font-family:var(--f-mono);font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  .ro .v{font-family:var(--f-mono);font-size:.95rem;margin-top:3px;word-break:break-word}
+  .verdict{font-family:var(--f-display);font-weight:800;font-size:1.05rem;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  .tag{font-family:var(--f-mono);font-size:.72rem;font-weight:600;padding:3px 9px;border-radius:999px;
+    border:1px solid currentColor}
+  .is-benign{color:var(--benign)} .is-mal{color:var(--malicious)}
+
+  /* attack picker readout */
+  .twin-grid{display:grid;gap:12px;margin-top:14px}
+  @media(min-width:760px){.twin-grid{grid-template-columns:1fr 1fr}}
+  .twin{border:1px solid var(--border);border-radius:12px;padding:15px 17px;background:var(--surface)}
+  .twin .hd{font-family:var(--f-display);font-weight:700;display:flex;align-items:center;gap:8px;margin-bottom:.35rem}
+  .twin.mal .hd{color:var(--malicious)} .twin.ben .hd{color:var(--benign)}
+  .twin p{font-size:.95rem;margin:.2rem 0 0}
+  .knob{margin-top:14px;border-left:3px solid var(--sensor);background:var(--surface);
+    padding:12px 16px;border-radius:0 12px 12px 0;box-shadow:var(--shadow);font-size:.95rem}
+  .knob b{color:var(--sensor)}
+
+  /* bar charts (reused) */
+  .chartrow{display:grid;grid-template-columns:8.5rem 1fr auto;align-items:center;gap:12px;margin:9px 0}
+  .chartrow .lbl{font-size:.85rem;color:var(--muted)}
+  .track{background:var(--surface-2);border-radius:7px;height:26px;position:relative;overflow:hidden;
+    border:1px solid var(--border)}
+  .fill{height:100%;border-radius:6px 0 0 6px;transition:width .6s cubic-bezier(.2,.7,.2,1)}
+  .fill.b{background:linear-gradient(90deg,var(--benign),color-mix(in srgb,var(--benign) 70%,#fff))}
+  .fill.m{background:linear-gradient(90deg,var(--malicious),color-mix(in srgb,var(--malicious) 70%,#fff))}
+  .fill.a{background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 70%,#fff))}
+  .nsmark{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--muted);opacity:.8}
+  .val{font-family:var(--f-mono);font-size:.86rem;font-variant-numeric:tabular-nums;min-width:3.6rem;text-align:right}
+
+  /* grouped SVG chart */
+  .chart-svg{width:100%;height:auto;display:block;overflow:visible}
+  .axis-line{stroke:var(--border);stroke-width:1}
+  .grid-line{stroke:var(--grid);stroke-width:1}
+  .tick-txt{fill:var(--muted);font-size:11px;font-family:var(--f-body)}
+  .grp-txt{fill:var(--fg);font-size:13px;font-weight:700;font-family:var(--f-display)}
+  .bar-lbl{fill:var(--fg);font-size:10.5px;font-weight:700;font-variant-numeric:tabular-nums;
+    font-family:var(--f-mono);text-anchor:middle}
+  .bar{transition:opacity .12s}.bar:hover{opacity:.82;cursor:default}
+  .ns-line{stroke:var(--muted);stroke-width:2;stroke-dasharray:4 3;opacity:.75}
+  .legend{display:flex;flex-wrap:wrap;gap:14px 18px;margin:2px 0 14px;font-size:.84rem;color:var(--muted)}
+  .legend .it{display:flex;align-items:center;gap:7px}
+  .sw{width:12px;height:12px;border-radius:3px;flex:none}
+  .sw.ns{background:transparent;border-top:2px dashed var(--muted);height:0;width:16px;border-radius:0}
+
+  /* steps */
+  ol.steps{list-style:none;counter-reset:s;padding:0;margin:0;display:grid;gap:14px}
+  ol.steps li{counter-increment:s;display:grid;grid-template-columns:2.2rem 1fr;gap:14px;align-items:start}
+  ol.steps li::before{content:counter(s,decimal-leading-zero);font-family:var(--f-mono);font-weight:600;
+    color:var(--accent);font-size:.9rem;padding-top:.15rem}
+  ol.steps h3{font-size:1rem}
+  ol.steps p{margin:.15rem 0 0;font-size:.95rem}
+
+  .callout{border-left:3px solid var(--accent);background:var(--surface);padding:14px 18px;
+    border-radius:0 12px 12px 0;box-shadow:var(--shadow)}
+  .callout.warn{border-left-color:var(--malicious)}
+
+  /* connection-log viewer */
+  .logwrap{background:var(--surface);border:1px solid var(--border);border-radius:14px;
+    box-shadow:var(--shadow);overflow:hidden;margin-top:1.3rem}
+  .loghead{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--border);
+    background:var(--surface-2);font-family:var(--f-mono);font-size:.76rem;color:var(--muted)}
+  .loghead .dots{display:flex;gap:6px}
+  .loghead .dots i{width:10px;height:10px;border-radius:50%;background:var(--border);display:block}
+  .logscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .logline{display:block;font-family:var(--f-mono);font-size:.78rem;line-height:1.55;
+    padding:11px 16px;border-left:3px solid transparent;color:var(--muted)}
+  .logline+.logline{border-top:1px solid var(--border)}
+  .logline .json{white-space:pre}
+  .logline.ben{border-left-color:var(--benign)}
+  .logline.mal{border-left-color:var(--malicious);background:color-mix(in srgb,var(--malicious) 7%,transparent)}
+  .logline .hk{color:var(--fg)}
+  .logline .ben-hl{color:var(--benign);font-weight:600}
+  .logline .mal-hl{color:var(--malicious);font-weight:700}
+  .logline .anno{display:flex;gap:8px;align-items:baseline;white-space:normal;margin-top:8px;
+    color:var(--muted);font-family:var(--f-body);font-size:.84rem;max-width:46rem}
+  .logline .anno .pin{font-family:var(--f-mono);font-size:.72rem;font-weight:600;flex:none;
+    padding:2px 8px;border-radius:999px;border:1px solid currentColor}
+  .logline.ben .anno .pin{color:var(--benign)} .logline.mal .anno .pin{color:var(--malicious)}
+  .loglegend{display:flex;gap:16px;flex-wrap:wrap;margin-top:12px;font-size:.84rem;color:var(--muted)}
+  .loglegend span{display:inline-flex;align-items:center;gap:7px}
+  .loglegend b{width:16px;height:3px;border-radius:2px;display:inline-block}
+
+  details.gap{border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:0 16px}
+  details.gap summary{cursor:pointer;font-weight:700;font-family:var(--f-display);padding:14px 0;list-style:none}
+  details.gap summary::-webkit-details-marker{display:none}
+  details.gap summary::after{content:"＋";float:right;color:var(--accent);font-weight:700}
+  details.gap[open] summary::after{content:"－"}
+  details.gap .body{padding-bottom:14px}
+
+  .tip{position:fixed;pointer-events:none;opacity:0;transform:translate(-50%,-112%);
+    background:var(--fg);color:var(--bg);padding:8px 10px;border-radius:8px;font-family:var(--f-body);
+    font-size:12px;line-height:1.4;white-space:nowrap;z-index:40;box-shadow:0 6px 24px rgba(0,0,0,.28);
+    transition:opacity .1s}
+  .tip .mut{opacity:.7}
+
+  footer{padding-block:28px;color:var(--muted);font-size:.85rem}
+  .hr-note{font-size:.8rem;color:var(--muted);font-family:var(--f-mono)}
+  svg{max-width:100%;height:auto}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+
+<header class="bar">
+  <div class="wrap">
+    <span class="brand">Synthetic&nbsp;Range<span class="dot">.</span></span>
+    <nav class="links">
+      <a href="#problem">Problem</a>
+      <a href="#lab">The lab</a>
+      <a href="#attacks">Attacks</a>
+      <a href="#gap">Reality gap</a>
+      <a href="#logs">Logs</a>
+      <a href="#results">Results</a>
+      <a href="#next">What's next</a>
+    </nav>
+    <button class="themebtn" id="theme" aria-label="Toggle light or dark theme">◐ Theme</button>
+  </div>
+</header>
+
+<main>
+<section class="hero">
+  <div class="wrap">
+    <p class="eyebrow">Capstone · network security · machine learning</p>
+    <h1>Teaching a server to spot a bad visitor&nbsp;— fast.</h1>
+    <p class="sub">We built a small, safe copy of a computer network and ran <strong>four kinds
+      of attack</strong> in it — each one shadowed by ordinary activity that looks just like it.
+      Every connection is recorded with the correct answer attached. That labeled recording is the
+      fuel for a model that flags a malicious <em>host</em> from how it behaves, not from any single
+      connection.</p>
+    <div class="pill-row">
+      <span class="pill">AWS bare-metal</span>
+      <span class="pill">Zeek sensor</span>
+      <span class="pill">benign-twin design</span>
+      <span class="pill">4 attack types</span>
+      <span class="pill">20 episodes · ~21k flows</span>
+    </div>
+  </div>
+</section>
+
+<section id="problem">
+  <div class="wrap col">
+    <p class="eyebrow">The problem</p>
+    <h2>Which visitors are attackers — and can we tell early?</h2>
+    <p class="lead">A server on the internet is contacted by thousands of addresses. Most are
+      normal users; a few are attackers. We want the server to decide <em>is this source
+      address malicious?</em> from as little traffic as possible, so it can block the bad ones
+      before they do damage.</p>
+    <p>To train a model for that, you need lots of network traffic where you already know the
+      right answer for every connection. Real-world traffic doesn't come labeled, and running
+      real attacks on real systems isn't safe or legal. So we <strong>manufacture</strong> the
+      data in a controlled range where we are the attacker and therefore know the truth.</p>
+    <div class="grid g3" style="margin-top:1.6rem">
+      <div class="card"><div class="num a">who</div><p class="cap">Classify each <strong>origin IP</strong>,
+        the address a connection comes from — the thing a server can actually block.</p></div>
+      <div class="card"><div class="num a">early</div><p class="cap">Decide from the first few
+        connections, not after the damage. Fewer packets, sooner.</p></div>
+      <div class="card"><div class="num a">honest</div><p class="cap">Judge the model on addresses
+        and whole runs it has <em>never seen</em>, so it learns behaviour, not a guest list.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="lab">
+  <div class="wrap">
+    <p class="eyebrow">The lab</p>
+    <h2 class="col">A tiny network, with a sensor in the middle</h2>
+    <p class="lead col">Virtual machines run on one rented bare-metal server. A crowd of
+      <strong>workstations</strong> sits on one segment; an outside <strong>endpoint</strong> and a
+      pool of internal <strong>targets</strong> sit on others. Every connection must cross the
+      <strong>router</strong> — and on that router sits <span class="mono">Zeek</span>, a network
+      sensor that writes a one-line summary of each connection. That is exactly the vantage point a
+      real defender has.</p>
+
+    <div class="stage" style="margin-top:1.4rem">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div class="toggle" role="group" aria-label="Choose what the compromised host does" id="atk-pick">
+          <button data-a="tunnel" aria-pressed="true"><span class="swatch" style="background:var(--malicious)"></span>Tunnel</button>
+          <button data-a="exfil" aria-pressed="false"><span class="swatch" style="background:var(--malicious)"></span>Exfil</button>
+          <button data-a="recon" aria-pressed="false"><span class="swatch" style="background:var(--malicious)"></span>Recon</button>
+          <button data-a="lateral" aria-pressed="false"><span class="swatch" style="background:var(--malicious)"></span>Lateral</button>
+        </div>
+        <span class="hr-note">pick an attack — the packet crosses the sensor to its destination</span>
+      </div>
+
+      <svg viewBox="0 0 760 290" role="img" aria-label="Network diagram: a crowd of workstations sends traffic through a router running the Zeek sensor, to either an outside endpoint or an internal target pool.">
+        <defs>
+          <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+            <path d="M0,0 L6,3 L0,6 Z" fill="var(--muted)"/>
+          </marker>
+        </defs>
+        <!-- wires -->
+        <line x1="150" y1="145" x2="322" y2="145" stroke="var(--border)" stroke-width="3" marker-end="url(#arr)"/>
+        <line id="wire-ep" x1="438" y1="120" x2="610" y2="70" stroke="var(--border)" stroke-width="3" marker-end="url(#arr)"/>
+        <line id="wire-tp" x1="438" y1="170" x2="610" y2="222" stroke="var(--border)" stroke-width="3" marker-end="url(#arr)"/>
+        <!-- workstation crowd -->
+        <g>
+          <rect x="22" y="104" width="128" height="82" rx="12" fill="var(--surface-2)" stroke="var(--border)"/>
+          <rect x="30" y="96" width="128" height="82" rx="12" fill="var(--surface-2)" stroke="var(--border)"/>
+          <rect x="38" y="88" width="128" height="82" rx="12" fill="var(--surface)" stroke="var(--malicious)" stroke-width="1.5"/>
+          <text x="102" y="120" text-anchor="middle" font-family="var(--f-display)" font-weight="700" font-size="14" fill="var(--fg)">Workstations</text>
+          <text x="102" y="139" text-anchor="middle" font-family="var(--f-mono)" font-size="10.5" fill="var(--muted)">10.10.1.x · a crowd</text>
+          <text x="102" y="156" text-anchor="middle" font-family="var(--f-mono)" font-size="10" fill="var(--malicious)">3 of 13 compromised</text>
+        </g>
+        <!-- router + sensor -->
+        <g>
+          <rect x="325" y="92" width="100" height="108" rx="12" fill="var(--surface-2)" stroke="var(--sensor)" stroke-width="2"/>
+          <text x="375" y="124" text-anchor="middle" font-family="var(--f-display)" font-weight="700" font-size="15" fill="var(--fg)">Router</text>
+          <text x="375" y="146" text-anchor="middle" font-family="var(--f-mono)" font-size="11" fill="var(--sensor)">Zeek</text>
+          <text x="375" y="162" text-anchor="middle" font-family="var(--f-mono)" font-size="11" fill="var(--sensor)">sensor</text>
+          <text x="375" y="184" text-anchor="middle" font-family="var(--f-mono)" font-size="10" fill="var(--muted)">writes conn.log</text>
+        </g>
+        <!-- endpoint -->
+        <g id="node-ep">
+          <rect x="610" y="34" width="128" height="74" rx="12" fill="var(--surface-2)" stroke="var(--border)"/>
+          <text x="674" y="62" text-anchor="middle" font-family="var(--f-display)" font-weight="700" font-size="14" fill="var(--fg)">Endpoint</text>
+          <text x="674" y="80" text-anchor="middle" font-family="var(--f-mono)" font-size="10.5" fill="var(--muted)">c2 · 10.10.3.2</text>
+          <text x="674" y="96" text-anchor="middle" font-family="var(--f-mono)" font-size="9.5" fill="var(--muted)">tunnel · cloud sink</text>
+        </g>
+        <!-- target pool -->
+        <g id="node-tp">
+          <rect x="610" y="186" width="128" height="78" rx="12" fill="var(--surface-2)" stroke="var(--border)"/>
+          <text x="674" y="212" text-anchor="middle" font-family="var(--f-display)" font-weight="700" font-size="14" fill="var(--fg)">Target pool</text>
+          <text x="674" y="230" text-anchor="middle" font-family="var(--f-mono)" font-size="10.5" fill="var(--muted)">server · 10.10.2.x</text>
+          <text x="674" y="246" text-anchor="middle" font-family="var(--f-mono)" font-size="9.5" fill="var(--muted)">12 internal hosts</text>
+        </g>
+        <!-- moving packet -->
+        <circle id="packet" r="8" cx="150" cy="145" fill="var(--malicious)" opacity="0"/>
+      </svg>
+
+      <div class="readout">
+        <div class="ro">
+          <div class="k">What the sensor records</div>
+          <div class="v" id="ro-service">service: http, websocket · port 8443</div>
+          <div class="v" id="ro-shape" style="color:var(--muted)">one line per connection, both directions</div>
+        </div>
+        <div class="ro">
+          <div class="k">Ground-truth label</div>
+          <div class="verdict" id="ro-verdict"><span class="is-mal">Malicious</span>
+            <span class="tag is-mal" id="ro-tag">protocol tunneling</span></div>
+          <div class="v muted" id="ro-why">A hidden chisel tunnel checking in to the endpoint.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid g2" style="margin-top:1.4rem">
+      <div class="callout col" style="max-width:none">
+        <strong>Why a sensor in the middle?</strong> Because traffic has to cross the router, the
+        sensor sees every connection and still reads the real source address — the same thing a
+        server would use to block an attacker. Features come from <em>behaviour</em> (packets,
+        bytes, protocol, timing), never from the address itself.
+      </div>
+      <div class="callout col" style="max-width:none">
+        <strong>Why targets on the far side?</strong> The sensor only sees traffic that
+        <em>crosses</em> it. Two machines on the same segment talk directly and it stays invisible.
+        So the internal <em>targets</em> that recon and lateral movement reach for live on the
+        <strong>server segment</strong> — every attacker→target hop crosses the router and is seen.
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="attacks">
+  <div class="wrap">
+    <p class="eyebrow">Making labeled data · the benign twin</p>
+    <h2 class="col">Four attacks — each with an honest look-alike</h2>
+    <p class="lead col">The trick that makes this data hard (and realistic) is the <strong>benign
+      twin</strong>: for every attack we also run ordinary activity that produces almost the same
+      single connections. A detector can't win by spotting "talked to the endpoint" or "scanned a
+      port" — those happen benignly too. It has to find the <em>residual</em> difference in how a
+      whole host behaves.</p>
+
+    <div class="grid g2" style="margin-top:1.3rem;align-items:start">
+      <ol class="steps">
+        <li><div><h3>A realistic attack</h3><p>Each attack uses a real technique and real tooling
+          (<span class="mono">chisel</span>, cloud uploads, <span class="mono">NetExec</span>-style
+          host-to-host moves) mapped to MITRE ATT&amp;CK.</p></div></li>
+        <li><div><h3>Its benign twin</h3><p>Matched ordinary activity — web browsing, file uploads,
+          health-check monitoring, patch-management — so the attack and twin produce look-alike
+          flows. The model must separate them without an easy tell.</p></div></li>
+        <li><div><h3>A whole population</h3><p>Every run simulates <strong>13 hosts</strong>, each in
+          its own isolated network compartment with its own address; a few are compromised. The
+          model has to generalise across a crowd, not memorise one machine.</p></div></li>
+        <li><div><h3>Labels without cheating</h3><p>We know exactly which host we compromised and
+          when, so every connection gets its answer from that plan — not the traffic. Addresses and
+          ports are used only to label, then <strong>dropped from the features</strong>.</p></div></li>
+      </ol>
+
+      <div>
+        <div class="toggle" role="group" aria-label="Choose an attack to inspect" id="atk-pick2" style="margin-bottom:12px">
+          <button data-a="tunnel" aria-pressed="true">Tunnel</button>
+          <button data-a="exfil" aria-pressed="false">Exfil</button>
+          <button data-a="recon" aria-pressed="false">Recon</button>
+          <button data-a="lateral" aria-pressed="false">Lateral</button>
+        </div>
+        <div class="card" style="padding:18px 20px">
+          <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">
+            <h3 id="ad-name" style="margin:0">Protocol tunneling</h3>
+            <span class="tag is-mal mono" id="ad-atk" style="color:var(--accent)">T1572</span>
+          </div>
+          <div class="twin-grid">
+            <div class="twin mal">
+              <div class="hd">● The attack</div>
+              <p id="ad-does">A compromised host runs a hidden chisel tunnel to the endpoint and
+                "checks in" periodically — a stand-in for remote control and data theft.</p>
+            </div>
+            <div class="twin ben">
+              <div class="hd">● The benign twin</div>
+              <p id="ad-twin">The same host also browses the web normally (GHOSTS), so the model
+                can't just flag "talked to the endpoint".</p>
+            </div>
+          </div>
+          <div class="knob"><b>Reality-gap knob.</b> <span id="ad-knob">Runs on the same port and
+            protocol as browsing, so the old protocol mismatch is gone — only a residual byte-size
+            difference remains.</span></div>
+          <div class="grid g3" style="margin-top:14px">
+            <div><div class="cap">Destination</div><div class="mono" id="ad-dest" style="font-size:.9rem">endpoint (c2)</div></div>
+            <div><div class="cap">Per-flow PR-AUC</div><div class="num a" id="ad-flow" style="font-size:1.5rem">0.98</div></div>
+            <div><div class="cap">Per-host PR-AUC</div><div class="num a" id="ad-ip" style="font-size:1.5rem">0.63</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="callout warn col" style="max-width:none;margin-top:1.3rem">
+      <strong>Safe by construction.</strong> The range has no internet on its inner wires; the
+      attack tools only reach our own endpoint and our own target pool. Nothing here touches a real
+      system.
+    </div>
+  </div>
+</section>
+
+<section id="gap">
+  <div class="wrap">
+    <p class="eyebrow">The reality gap</p>
+    <h2 class="col">A single connection usually can't tell them apart</h2>
+    <p class="lead col">Here is the payoff of the benign-twin design. Scoring the model
+      <strong>one connection at a time</strong>, the loud first attack (tunneling) is still easy —
+      but the three newer, twinned attacks nearly collapse toward the "no-skill" line. That's the
+      point: we deliberately removed the easy per-flow tells.</p>
+
+    <div class="stage" style="margin-top:1.3rem">
+      <h3 style="font-size:1rem;margin-bottom:4px">Per-connection detection score (PR-AUC)</h3>
+      <p class="hr-note" style="margin:0 0 12px">higher = easier to catch from one flow · the grey tick is
+        "no-skill" (just the attack's share of traffic)</p>
+      <div id="gap-bars"></div>
+    </div>
+    <div class="callout col" style="max-width:none;margin-top:1.3rem">
+      <strong>Why it collapses.</strong> A recon probe looks like a health-check. An admin pushing a
+      patch looks like lateral movement pushing a tool. A cloud backup looks like exfil. One flow
+      doesn't carry the difference — so detection has to climb up a level, to the host.
+    </div>
+  </div>
+</section>
+
+<section id="logs">
+  <div class="wrap">
+    <p class="eyebrow">What the sensor writes</p>
+    <h2 class="col">Three real lines from <span class="mono">conn.log</span></h2>
+    <p class="lead col">Every connection the router sees becomes one line like these — copied
+      verbatim from a recorded tunneling episode. Each is one flow; the colour on the left is the
+      ground-truth label we attach out-of-band. Scroll a line sideways to see all its fields.</p>
+
+    <div class="logwrap">
+      <div class="loghead">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <span>router:/opt/zeek/logs · conn.log · episode ep-20261011-162840-s1</span>
+      </div>
+      <div class="logscroll">
+        <div class="logline ben"><span class="json">{"ts":1791736134.578,"uid":"CeZe6i2zmh0NBXHJ4c","<span class="hk">id.orig_h"</span>:<span class="ben-hl">"10.10.1.22"</span>,"id.resp_h":"10.10.3.2",<span class="hk">"id.resp_p"</span>:<span class="ben-hl">8080</span>,"proto":"tcp",<span class="hk">"service"</span>:<span class="ben-hl">"http"</span>,"duration":0.0045,"orig_bytes":134,"resp_bytes":39908,"orig_pkts":18,"resp_pkts":18,"conn_state":"SF","history":"ShADTadtfgF"}</span>
+          <span class="anno"><span class="pin">benign</span><span>An ordinary user at <code>.22</code> fetching a web page: <code>http</code> on port <code>8080</code>, a handful of packets. Nothing unusual.</span></span></div>
+
+        <div class="logline ben"><span class="json">{"ts":1791736134.717,"uid":"Cc9hnjpeBx7ai6wJb","<span class="hk">id.orig_h"</span>:<span class="ben-hl">"10.10.1.28"</span>,"id.resp_h":"10.10.3.2",<span class="hk">"id.resp_p"</span>:<span class="ben-hl">8080</span>,"proto":"tcp",<span class="hk">"service"</span>:<span class="ben-hl">"http"</span>,"duration":0.118,"orig_bytes":136,"resp_bytes":21049,"orig_pkts":24,"resp_pkts":22,"conn_state":"SF","history":"ShADTadtfF"}</span>
+          <span class="anno"><span class="pin">benign</span><span>Host <code>.28</code> <em>also</em> browses normally — this cover traffic is its benign twin, indistinguishable from the line above.</span></span></div>
+
+        <div class="logline mal"><span class="json">{"ts":1791736193.227,"uid":"CI7RyX3xN8EiddUFc9","<span class="hk">id.orig_h"</span>:<span class="mal-hl">"10.10.1.28"</span>,"id.resp_h":"10.10.3.2",<span class="hk">"id.resp_p"</span>:<span class="mal-hl">8443</span>,"proto":"tcp",<span class="hk">"service"</span>:<span class="mal-hl">"http,websocket"</span>,"duration":0.054,"orig_bytes":6524,"resp_bytes":228217,"orig_pkts":124,"resp_pkts":118,"conn_state":"SF","history":"ShADTadttTgFf"}</span>
+          <span class="anno"><span class="pin">tunneling</span><span>The <strong>same host <code>.28</code></strong>, one minute later: the <em>loud</em> first version of the tunnel, with <code>http,websocket</code> on port <code>8443</code>. That protocol-vs-port mismatch was an easy tell — so we <strong>closed it</strong> (the current tunnel runs on the same port as browsing, and the three newer attacks never had such a tell).</span></span></div>
+      </div>
+    </div>
+
+    <div class="loglegend">
+      <span><b style="background:var(--benign)"></b> benign — labelled from our record, not the line</span>
+      <span><b style="background:var(--malicious)"></b> the compromised window</span>
+    </div>
+
+    <div class="grid g2" style="margin-top:1.4rem;align-items:start">
+      <div class="callout col" style="max-width:none">
+        <strong>The label lives outside the line.</strong> Nothing in the text says "malicious". We
+        know which host was compromised and exactly when, so we stamp its attack flows from that
+        plan. The <code>id.orig_h</code>/<code>id.resp_p</code> fields shown here are used
+        <em>only</em> to attach labels and are then dropped — the model never sees an address or port.
+      </div>
+      <div class="callout col" style="max-width:none">
+        <strong>Read a flow in one glance.</strong> <code>orig_pkts</code>/<code>resp_pkts</code> are
+        packets each way, <code>*_bytes</code> the volume, <code>conn_state</code>/<code>history</code>
+        how the TCP conversation went, and <code>service</code> the protocol the sensor recognised.
+        Those behavioural fields — never the identity — are what the model learns from.
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="results">
+  <div class="wrap">
+    <p class="eyebrow">Results · climb a level</p>
+    <h2 class="col">The signal lives at the host, not the flow</h2>
+    <p class="lead col">We score the same baseline model at three levels of aggregation — one row
+      <strong>per flow</strong>, then one row <strong>per source IP</strong> (all of a host's flows
+      rolled up), then one row <strong>per source IP each minute</strong> — always tested on whole
+      episodes the model never trained on.</p>
+
+    <div class="stage" style="margin-top:1.3rem">
+      <div class="legend">
+        <span class="it"><span class="sw" style="background:var(--muted)"></span>Per flow</span>
+        <span class="it"><span class="sw" style="background:var(--malicious)"></span>Per source IP</span>
+        <span class="it"><span class="sw" style="background:var(--accent)"></span>Per source IP / minute</span>
+        <span class="it"><span class="sw ns"></span>No-skill baseline</span>
+      </div>
+      <svg id="agg-chart" class="chart-svg" role="img"
+        aria-label="Grouped bar chart of PR-AUC at three aggregation levels for each attack."></svg>
+    </div>
+
+    <div class="grid g2" style="margin-top:1.3rem;align-items:start">
+      <div class="callout col" style="max-width:none">
+        <strong>The headline.</strong> For the three quiet, twinned attacks, rolling flows up to the
+        <em>host</em> recovers the signal the per-flow view throws away — recon jumps from
+        <span class="mono">0.48 → 1.00</span>, exfil <span class="mono">0.24 → 0.81</span>, lateral
+        <span class="mono">0.35 → 0.77</span>. Fan-out and volume are host properties, invisible to a
+        single connection. Tunneling is the exception: it's loud enough to catch per-flow already.
+      </div>
+      <div class="callout warn col" style="max-width:none">
+        <strong>Read these as direction, not decimals.</strong> The per-host numbers rest on a small
+        sample (65 host-rows per attack, ~6 positives in each test split), single seed. A recon
+        <span class="mono">1.00</span> means "no mistakes on a handful of test hosts," not a law.
+        Per-minute windows help the bursty attack (recon) but are noisy for the sparse ones.
+      </div>
+    </div>
+
+    <div class="grid g4" style="margin-top:1.3rem">
+      <div class="card"><div class="cap">Attack types</div><div class="num a">4</div>
+        <div class="cap">tunnel · exfil · recon · lateral</div></div>
+      <div class="card"><div class="cap">Episodes recorded</div><div class="num a">20</div>
+        <div class="cap">each a fresh random crowd</div></div>
+      <div class="card"><div class="cap">Connections</div><div class="num a">~21k</div>
+        <div class="cap">across all four scenarios</div></div>
+      <div class="card"><div class="cap">Hosts / episode</div><div class="num a">13</div>
+        <div class="cap">3 compromised, 10 normal</div></div>
+    </div>
+  </div>
+</section>
+
+<section id="next">
+  <div class="wrap col">
+    <p class="eyebrow">What's next</p>
+    <h2>Build the features the host level deserves</h2>
+    <p class="lead">The results point straight at the gap: host-level aggregation works, but we're
+      feeding it only rolled-up flow statistics. The clear next step is to give it the quantities
+      that actually define these attacks.</p>
+    <div class="grid" style="gap:12px;margin-top:1.1rem">
+      <details class="gap" open><summary>Phase-2 fan-out features</summary><div class="body muted">
+        Emit the destination address in the dataset, then compute true host-level signals —
+        distinct destinations, fraction of <em>new</em> peers, push/upload volume, check-in rhythm.
+        These are exactly what recon and lateral movement look like, and they aren't in the features
+        yet (we're standing in with flow counts and refused-connection rates).</div></details>
+      <details class="gap"><summary>Cleaner per-minute labels</summary><div class="body muted">
+        Today a compromised host's quiet minutes count as positives, which drags the per-minute score
+        down. Labelling a window by whether it actually contains attack activity should sharpen it.</div></details>
+      <details class="gap"><summary>Measure earliness directly</summary><div class="body muted">
+        Capture packet-by-packet so we can ask the real question: how <em>few</em> connections does
+        the model need before it can flag a host?</div></details>
+      <details class="gap"><summary>Confidence, not single seeds</summary><div class="body muted">
+        Re-run each scenario across many seeds to get mean ± spread, so a 1.00 on six test hosts
+        stops being mistaken for certainty.</div></details>
+    </div>
+    <div class="callout" style="margin-top:1.4rem">
+      <strong>The headline.</strong> We can manufacture realistic, correctly-labeled traffic for four
+      distinct attacks on demand, each paired with a benign twin that erases the easy tells, and we've
+      shown the detectable signal lives at the host level. The next phase is building the host-level
+      features that signal deserves.
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Synthetic cyber range · capstone project · figures are from recorded runs on AWS bare-metal
+      (2026). Built with VirtualBox, Zeek, chisel, GHOSTS, and a far-segment target pool.</p>
+  </div>
+</footer>
+
+<div class="tip" id="tip"></div>
+
+<script>
+(function(){
+  "use strict";
+  var root=document.documentElement, tbtn=document.getElementById("theme");
+  var reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function cur(){var a=root.getAttribute("data-theme"); if(a) return a;
+    return matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}
+  tbtn.addEventListener("click",function(){
+    root.setAttribute("data-theme", cur()==="dark"?"light":"dark");
+    drawAgg(); // recolour SVG for the new theme
+  });
+
+  // ---- attack definitions (verbatim figures from recorded runs) ----
+  var ATK={
+    tunnel:{name:"Protocol tunneling", atk:"T1572", dest:"ep", destTxt:"endpoint (c2)",
+      service:"service: http · same port as browsing",
+      verdict:'<span class="is-mal">Malicious</span><span class="tag is-mal">protocol tunneling</span>',
+      why:"A hidden chisel tunnel checking in to the endpoint.",
+      does:"A compromised host runs a hidden chisel tunnel to the endpoint and “checks in” periodically — a stand-in for remote control and data theft.",
+      twin:"The same host also browses the web normally (GHOSTS), so the model can’t just flag “talked to the endpoint”.",
+      knob:"Runs on the same port and protocol as browsing, so the old protocol-vs-port mismatch is gone — only a residual byte-size difference remains.",
+      flow:0.983, ip:0.634, mn:0.984, ns:0.114},
+    exfil:{name:"Exfiltration to cloud", atk:"T1567.002", dest:"ep", destTxt:"endpoint (cloud sink)",
+      service:"service: ssl · TLS upload",
+      verdict:'<span class="is-mal">Malicious</span><span class="tag is-mal">exfiltration</span>',
+      why:"Bulk/drip upload of data to a cloud-storage endpoint over TLS.",
+      does:"A compromised host uploads data to a cloud-storage endpoint over TLS — sometimes one big archive, sometimes a slow drip.",
+      twin:"Every host does ordinary file uploads / S3-style pushes to the same kind of endpoint.",
+      knob:"Upload size and timing are randomised to overlap with the benign uploads, so volume alone doesn’t separate them.",
+      flow:0.235, ip:0.814, mn:0.324, ns:0.013},
+    recon:{name:"Reconnaissance", atk:"T1595", dest:"tp", destTxt:"server target pool",
+      service:"service: varies · many short connects",
+      verdict:'<span class="is-mal">Malicious</span><span class="tag is-mal">reconnaissance</span>',
+      why:"A compromised host scans a broad set of internal targets.",
+      does:"A compromised host scans a broad set of internal targets — many short connection attempts across hosts and ports, some refused.",
+      twin:"Benign monitoring / health-checks probe a small managed set of the same hosts, all day.",
+      knob:"A single probe is identical either way; only the host-level fan-out (how many distinct targets) differs.",
+      flow:0.479, ip:1.000, mn:0.961, ns:0.216},
+    lateral:{name:"Lateral movement", atk:"T1021 · T1570", dest:"tp", destTxt:"server target pool",
+      service:"service: smb/ssh · connect + push",
+      verdict:'<span class="is-mal">Malicious</span><span class="tag is-mal">lateral movement</span>',
+      why:"Moving to other internal hosts and pushing a tool binary.",
+      does:"After initial access, the host moves to other internal machines — it connects over an admin protocol and pushes a tool binary to each.",
+      twin:"SCCM / patch-management admin hosts also connect to and push files (patches, agents) to a managed set.",
+      knob:"An admin’s push and the attacker’s push are byte-identical; the tell is which host moves, and to how many new peers.",
+      flow:0.345, ip:0.765, mn:0.374, ns:0.076}
+  };
+  var ORDER=["tunnel","exfil","recon","lateral"];
+
+  // ---- interactive diagram + attack picker (two button groups kept in sync) ----
+  var packet=document.getElementById("packet");
+  var roService=document.getElementById("ro-service"), roShape=document.getElementById("ro-shape"),
+      roVerdict=document.getElementById("ro-verdict"), roWhy=document.getElementById("ro-why");
+  var ad={name:g("ad-name"),atk:g("ad-atk"),does:g("ad-does"),twin:g("ad-twin"),
+          knob:g("ad-knob"),dest:g("ad-dest"),flow:g("ad-flow"),ip:g("ad-ip")};
+  function g(id){return document.getElementById(id);}
+  var picks=[document.getElementById("atk-pick"),document.getElementById("atk-pick2")];
+  var anim=null;
+
+  function runPacket(dest){
+    var x1 = dest==="ep"?680:680, y1 = dest==="ep"?70:222;
+    packet.setAttribute("fill","var(--malicious)");
+    if(reduce){packet.setAttribute("opacity","1");packet.setAttribute("cx",x1);packet.setAttribute("cy",y1);return;}
+    if(anim)cancelAnimationFrame(anim);
+    var start=null, x0=150, y0=145, dur=1300;
+    packet.setAttribute("opacity","1");
+    function step(ts){
+      if(start===null)start=ts;
+      var t=Math.min(1,(ts-start)/dur);
+      var e=t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
+      packet.setAttribute("cx",(x0+(x1-x0)*e).toFixed(1));
+      packet.setAttribute("cy",(y0+(y1-y0)*e).toFixed(1));
+      if(t<1){anim=requestAnimationFrame(step);} else {packet.setAttribute("opacity",".9");}
+    }
+    anim=requestAnimationFrame(step);
+  }
+
+  function select(key){
+    var a=ATK[key];
+    picks.forEach(function(grp){
+      grp.querySelectorAll("button").forEach(function(b){
+        b.setAttribute("aria-pressed", b.dataset.a===key);});
+    });
+    // diagram readout
+    roService.textContent=a.service;
+    roShape.textContent="one line per connection · to "+a.destTxt;
+    roVerdict.innerHTML=a.verdict;
+    roWhy.textContent=a.why;
+    // highlight active destination node
+    var ep=document.querySelector("#node-ep rect"), tp=document.querySelector("#node-tp rect"),
+        we=document.getElementById("wire-ep"), wt=document.getElementById("wire-tp");
+    var on="var(--malicious)", off="var(--border)";
+    ep.setAttribute("stroke", a.dest==="ep"?on:off);
+    tp.setAttribute("stroke", a.dest==="tp"?on:off);
+    ep.setAttribute("stroke-width", a.dest==="ep"?"2":"1");
+    tp.setAttribute("stroke-width", a.dest==="tp"?"2":"1");
+    we.setAttribute("stroke", a.dest==="ep"?on:"var(--border)");
+    wt.setAttribute("stroke", a.dest==="tp"?on:"var(--border)");
+    // attack detail card
+    ad.name.textContent=a.name; ad.atk.textContent=a.atk;
+    ad.does.textContent=a.does; ad.twin.textContent=a.twin; ad.knob.textContent=a.knob;
+    ad.dest.textContent=a.destTxt;
+    ad.flow.textContent=a.flow.toFixed(2); ad.ip.textContent=a.ip.toFixed(2);
+    runPacket(a.dest);
+  }
+  picks.forEach(function(grp){
+    grp.addEventListener("click",function(e){
+      var b=e.target.closest("button"); if(b) select(b.dataset.a);
+    });
+  });
+  select("tunnel");
+
+  // ---- reality-gap per-flow bars ----
+  (function(){
+    var host=document.getElementById("gap-bars");
+    var max=1.0;
+    host.innerHTML = ORDER.map(function(k){
+      var a=ATK[k];
+      var w=(a.flow/max*100).toFixed(1), ns=(a.ns/max*100).toFixed(1);
+      return '<div class="chartrow">'
+        +'<span class="lbl">'+a.name.replace(" to cloud","").replace(" movement","")+'</span>'
+        +'<div class="track"><div class="fill m" style="width:'+w+'%"></div>'
+        +'<span class="nsmark" style="left:'+ns+'%" title="no-skill"></span></div>'
+        +'<span class="val">'+a.flow.toFixed(2)+'</span></div>';
+    }).join("");
+  })();
+
+  // ---- grouped aggregation chart (per flow / per IP / per minute) ----
+  var aggSvg=document.getElementById("agg-chart");
+  function drawAgg(){
+    var NS="http://www.w3.org/2000/svg";
+    while(aggSvg.firstChild) aggSvg.removeChild(aggSvg.firstChild);
+    var W=820,H=330,padL=36,padR=14,padT=14,padB=54;
+    var plotW=W-padL-padR, plotH=H-padT-padB;
+    aggSvg.setAttribute("viewBox","0 0 "+W+" "+H);
+    var el=function(n,a){var e=document.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);return e;};
+    var y=function(v){return padT+plotH*(1-v);};
+    var groups=ORDER.length, gGap=24, gW=(plotW-gGap*(groups-1))/groups, bG=6, bW=(gW-bG*2)/3;
+    for(var i=0;i<=5;i++){
+      var v=i/5, yy=y(v);
+      aggSvg.appendChild(el("line",{class:i===0?"axis-line":"grid-line",x1:padL,y1:yy,x2:W-padR,y2:yy}));
+      var tx=el("text",{class:"tick-txt",x:padL-7,y:yy+3,"text-anchor":"end"});tx.textContent=v.toFixed(1);aggSvg.appendChild(tx);
+    }
+    var cols=["var(--muted)","var(--malicious)","var(--accent)"], keys=["flow","ip","mn"];
+    var tip=document.getElementById("tip");
+    var show=function(e,h){tip.innerHTML=h;tip.style.opacity=1;tip.style.left=e.clientX+"px";tip.style.top=e.clientY+"px";};
+    var hide=function(){tip.style.opacity=0;};
+    var lvlName=["per flow","per source IP","per source IP / minute"];
+    ORDER.forEach(function(k,gi){
+      var a=ATK[k], gx=padL+gi*(gW+gGap);
+      keys.forEach(function(kk,bi){
+        var val=a[kk], x=gx+bi*(bW+bG), yy=y(val), h=plotH*val;
+        var r=el("rect",{class:"bar",x:x,y:yy,width:bW,height:Math.max(h,1),rx:4,ry:4,fill:cols[bi]});
+        r.addEventListener("mousemove",function(e){show(e,'<b>'+a.name+'</b> · '+lvlName[bi]+'<br>PR-AUC <b>'+val.toFixed(3)+'</b> <span class="mut">(no-skill '+a.ns.toFixed(2)+')</span>');});
+        r.addEventListener("mouseleave",hide);
+        aggSvg.appendChild(r);
+        var vl=el("text",{class:"bar-lbl",x:x+bW/2,y:yy-4});vl.textContent=val.toFixed(2);aggSvg.appendChild(vl);
+      });
+      // no-skill dash across the group
+      var ny=y(a.ns);
+      aggSvg.appendChild(el("line",{class:"ns-line",x1:gx-2,y1:ny,x2:gx+gW+2,y2:ny}));
+      var gt=el("text",{class:"grp-txt",x:gx+gW/2,y:H-padB+22,"text-anchor":"middle"});
+      gt.textContent=a.name.replace(" to cloud","").replace(" movement","").replace("Protocol ","");aggSvg.appendChild(gt);
+      var gt2=el("text",{class:"tick-txt",x:gx+gW/2,y:H-padB+37,"text-anchor":"middle"});
+      gt2.textContent=a.atk;aggSvg.appendChild(gt2);
+    });
+  }
+  drawAgg();
+
+  // ---- smooth-scroll nav ----
+  document.querySelectorAll('nav.links a').forEach(function(a){
+    a.addEventListener("click",function(e){
+      var t=document.querySelector(a.getAttribute("href"));
+      if(t){e.preventDefault();t.scrollIntoView({behavior:reduce?"auto":"smooth",block:"start"});}
+    });
+  });
+})();
+</script>
+
+</body></html>

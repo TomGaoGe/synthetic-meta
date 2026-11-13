@@ -43,7 +43,31 @@ class ContentHandler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def _serve_sized(self, size: int):
+        """Return a body of exactly `size` bytes — used by /download/<n> so the
+        full_chain 'click + payload download' (initial_access) can fetch a
+        multi-MB, response-heavy object (resp_bytes >> orig_bytes), the inverse of
+        an upload. Ordinary GETs are path-sized and capped; this is explicit."""
+        size = max(1, min(size, 512 * 1024 * 1024))
+        body = b"x" * size
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
     def do_GET(self):
+        # /download/<n> -> an n-byte object (payload fetch); everything else is a
+        # normal path-sized page.
+        if self.path.startswith("/download/"):
+            try:
+                n = int(self.path.rsplit("/", 1)[1].split("?")[0])
+            except (ValueError, IndexError):
+                n = 0
+            if n > 0:
+                self._serve_sized(n)
+                return
         self._serve()
 
     def _ack(self):

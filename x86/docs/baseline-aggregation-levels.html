@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baseline Aggregation Levels</title>
+<style>
+  :root{
+    color-scheme: light;
+    --bg:#f4f4f1; --surface:#fcfcfb; --surface-2:#f0efe9;
+    --border:#e2e1da; --border-strong:#cfcec5;
+    --ink:#0b0b0b; --ink-2:#52514e; --ink-3:#86857d;
+    --series-1:#2a78d6;  /* per flow */
+    --series-2:#eb6834;  /* per source IP */
+    --series-3:#1baf7a;  /* per IP / 60s */
+    --noskill:#86857d;
+    --good:#1baf7a; --warn:#eda100; --bad:#e34948;
+    --radius:10px;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:where(:not([data-theme="light"])){
+      color-scheme: dark;
+      --bg:#121211; --surface:#1a1a19; --surface-2:#232321;
+      --border:#2e2e2b; --border-strong:#3c3c38;
+      --ink:#f0efec; --ink-2:#c3c2b7; --ink-3:#8f8e85;
+      --series-1:#3987e5; --series-2:#d95926; --series-3:#199e70;
+      --noskill:#8f8e85;
+      --good:#199e70; --warn:#c98500; --bad:#e66767;
+    }
+  }
+  :root[data-theme="dark"]{
+    color-scheme: dark;
+    --bg:#121211; --surface:#1a1a19; --surface-2:#232321;
+    --border:#2e2e2b; --border-strong:#3c3c38;
+    --ink:#f0efec; --ink-2:#c3c2b7; --ink-3:#8f8e85;
+    --series-1:#3987e5; --series-2:#d95926; --series-3:#199e70;
+    --noskill:#8f8e85;
+    --good:#199e70; --warn:#c98500; --bad:#e66767;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:var(--bg); color:var(--ink); font-family:var(--sans);
+    line-height:1.55; -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:960px; margin:0 auto; padding:48px 16px 96px}
+  header.page{margin-bottom:40px}
+  .eyebrow{font-size:12px; letter-spacing:.09em; text-transform:uppercase;
+    color:var(--ink-3); font-weight:600; margin:0 0 10px}
+  h1{font-size:30px; line-height:1.2; margin:0 0 14px; letter-spacing:-.01em}
+  h2{font-size:20px; margin:48px 0 6px; letter-spacing:-.01em}
+  h3{font-size:15px; margin:26px 0 8px; color:var(--ink)}
+  .lede{font-size:16px; color:var(--ink-2); max-width:70ch; margin:0}
+  p{max-width:72ch; color:var(--ink-2)}
+  p.tight{margin:.5em 0}
+  code{font-family:var(--mono); font-size:.88em; background:var(--surface-2);
+    padding:1px 5px; border-radius:5px; color:var(--ink)}
+  a{color:var(--series-1)}
+  .meta{font-size:13px; color:var(--ink-3); margin-top:8px}
+  .meta code{background:none; padding:0}
+
+  /* headline tiles */
+  .tiles{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+    gap:12px; margin:24px 0 8px}
+  .tile{background:var(--surface); border:1px solid var(--border);
+    border-radius:var(--radius); padding:16px 16px 14px}
+  .tile .k{font-size:12px; color:var(--ink-3); font-weight:600;
+    text-transform:uppercase; letter-spacing:.05em}
+  .tile .v{font-size:30px; font-weight:650; letter-spacing:-.02em; margin-top:4px;
+    font-variant-numeric:tabular-nums}
+  .tile .s{font-size:12.5px; color:var(--ink-2); margin-top:3px}
+  .tile .v .arrow{color:var(--good); font-size:20px; font-weight:600}
+
+  .card{background:var(--surface); border:1px solid var(--border);
+    border-radius:14px; padding:22px 22px 10px; margin:20px 0}
+
+  /* legend */
+  .legend{display:flex; flex-wrap:wrap; gap:16px 20px; margin:4px 0 18px;
+    font-size:13.5px; color:var(--ink-2)}
+  .legend .it{display:flex; align-items:center; gap:7px}
+  .sw{width:12px; height:12px; border-radius:3px; flex:none}
+  .sw.s1{background:var(--series-1)} .sw.s2{background:var(--series-2)}
+  .sw.s3{background:var(--series-3)}
+  .sw.ns{background:transparent; border-top:2px dashed var(--noskill);
+    height:0; width:16px; border-radius:0}
+
+  /* chart */
+  .chart-svg{width:100%; height:auto; display:block; overflow:visible}
+  .axis-line{stroke:var(--border-strong); stroke-width:1}
+  .grid-line{stroke:var(--border); stroke-width:1}
+  .tick-txt{fill:var(--ink-3); font-size:11px; font-family:var(--sans)}
+  .grp-txt{fill:var(--ink); font-size:13px; font-weight:600; font-family:var(--sans)}
+  .bar{transition:opacity .12s} .bar:hover{opacity:.82; cursor:default}
+  .bar-lbl{fill:var(--ink); font-size:10.5px; font-weight:600;
+    font-variant-numeric:tabular-nums; font-family:var(--sans); text-anchor:middle}
+  .ns-line{stroke:var(--noskill); stroke-width:2; stroke-dasharray:4 3}
+
+  /* tooltip */
+  #tip{position:fixed; pointer-events:none; opacity:0; transform:translate(-50%,-112%);
+    background:var(--ink); color:var(--bg); padding:8px 10px; border-radius:8px;
+    font-size:12px; line-height:1.4; white-space:nowrap; z-index:20;
+    box-shadow:0 6px 24px rgba(0,0,0,.28); transition:opacity .1s}
+  #tip b{font-size:12.5px} #tip .mut{opacity:.7}
+
+  /* tables */
+  .scroll{overflow-x:auto; margin:10px 0 4px}
+  table{border-collapse:collapse; width:100%; font-size:13.5px;
+    font-variant-numeric:tabular-nums}
+  th,td{text-align:right; padding:8px 12px; border-bottom:1px solid var(--border);
+    white-space:nowrap}
+  th:first-child,td:first-child{text-align:left}
+  thead th{color:var(--ink-3); font-weight:600; font-size:12px;
+    text-transform:uppercase; letter-spacing:.04em; border-bottom:1px solid var(--border-strong)}
+  tbody tr:hover{background:var(--surface-2)}
+  td.lvl{font-weight:600; color:var(--ink)}
+  .dot{display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:7px;
+    vertical-align:baseline}
+  .best td{background:color-mix(in srgb, var(--good) 9%, transparent)}
+  .pill{display:inline-block; font-size:11px; font-weight:600; padding:1px 7px;
+    border-radius:20px}
+  .pill.g{background:color-mix(in srgb,var(--good) 18%,transparent); color:var(--good)}
+  .pill.w{background:color-mix(in srgb,var(--warn) 20%,transparent); color:var(--warn)}
+  .pill.b{background:color-mix(in srgb,var(--bad) 18%,transparent); color:var(--bad)}
+
+  .note{background:var(--surface-2); border-left:3px solid var(--border-strong);
+    padding:12px 16px; border-radius:0 8px 8px 0; margin:14px 0; font-size:14px;
+    color:var(--ink-2)}
+  .note b{color:var(--ink)}
+  ul.clean{color:var(--ink-2); padding-left:20px; max-width:72ch}
+  ul.clean li{margin:6px 0}
+  .feat{font-family:var(--mono); font-size:12px; color:var(--ink-2)}
+  .feat .w{color:var(--ink); font-weight:600}
+  footer{margin-top:56px; padding-top:18px; border-top:1px solid var(--border);
+    font-size:12.5px; color:var(--ink-3)}
+  .scenario-head{display:flex; align-items:baseline; gap:12px; flex-wrap:wrap}
+  .scenario-head .tag{font-size:12px; color:var(--ink-3); font-family:var(--mono)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="page">
+  <p class="eyebrow">Synthetic Cyber Range · Phase-1 Detection Baseline</p>
+  <h1>Detection baseline across three aggregation levels</h1>
+  <p class="lede">The same gradient-boosted-tree baseline, scored at three units of
+  observation — <b>per flow</b>, then <b>per source IP</b>, then <b>per source IP in each
+  1-minute window</b> — across the four attack scenarios. The question each level answers:
+  <i>at what granularity does the signal become learnable?</i></p>
+  <p class="meta">Model: <code>HistGradientBoosting</code> · grouped-by-episode split
+  (unseen episodes) · seed 0, test-size 0.30 · metric <b>PR-AUC</b> vs a no-skill baseline
+  equal to class prevalence · generated 2026-11-07 from the c5.metal sweep
+  (<code>build/dataset-{recon,lateral,exfil,combined}</code>).</p>
+</header>
+
+<section>
+  <h2>The headline</h2>
+  <p>Per-flow detection is weak by construction — that is the whole point of the
+  benign-twin design, which strips the easy per-flow tells. <b>Aggregating a host's flows
+  into one per-source-IP row recovers most of the signal the flow view throws away.</b></p>
+  <div class="tiles" id="tiles"></div>
+  <p class="tight meta">Lift = PR-AUC ÷ no-skill prevalence. Per-IP numbers rest on a small
+  sample (see caveats) — read them as direction, not decimals.</p>
+</section>
+
+<section>
+  <h2>PR-AUC by aggregation level</h2>
+  <p>Taller is better. The dashed mark on each group is the <b>no-skill baseline</b> (class
+  prevalence) for that scenario/level — a bar near the dash means the model learned nothing.</p>
+  <div class="card">
+    <div class="legend">
+      <span class="it"><span class="sw s1"></span>Per flow</span>
+      <span class="it"><span class="sw s2"></span>Per source IP</span>
+      <span class="it"><span class="sw s3"></span>Per source IP / 60&nbsp;s window</span>
+      <span class="it"><span class="sw ns"></span>No-skill baseline (prevalence)</span>
+    </div>
+    <svg id="chart" class="chart-svg" role="img"
+      aria-label="Grouped bar chart of PR-AUC by aggregation level for each scenario"></svg>
+  </div>
+  <div class="note"><b>Read it as a shape, not a leaderboard.</b> Across every scenario the
+  middle bar (per source IP) is the tallest: the reality-gap design makes single flows
+  ambiguous, so the detectable structure lives in how a <i>host</i> behaves, not in any one
+  connection.</div>
+</section>
+
+<section>
+  <h2>Why each level lands where it does</h2>
+  <ul class="clean">
+    <li><b>Per flow</b> — one row per Zeek connection. The benign twin was built so an
+    attack flow and its benign counterpart look alike here (same ports, same protocol, same
+    byte shape), so PR-AUC stays low-to-moderate. Recon leaks a little through
+    <code>resp_pkts</code> / REJ connection states; lateral and exfil leak through
+    <code>service</code> and a few byte features, but most individual flows are
+    indistinguishable.</li>
+    <li><b>Per source IP</b> — one row per host, aggregating <i>all</i> its flows (count,
+    byte/duration statistics, service &amp; connection-state mix). This is where the signal
+    concentrates: a scanner opens <i>many</i> connections with a high REJ fraction; an
+    exfil host shows an upload-skewed byte profile. Fan-out and volume are host properties,
+    invisible to the per-flow view.</li>
+    <li><b>Per source IP / 60-second window</b> — one row per host per minute. Finer-grained
+    than per-IP and the natural home for rhythm/earliness features later. It <i>wins for
+    recon</i> (the scan is a concentrated burst that fills a window) but is <i>weaker for the
+    sparse attacks</i>: with the current labeling, every window of a compromised host is
+    marked positive, including warm-up and cool-down windows that genuinely look benign —
+    label noise that drags PR-AUC down.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Per-scenario detail</h2>
+  <p>Full metrics for each scenario at all three levels. The best PR-AUC row in each block is
+  shaded. <code>FPR@0.9</code> is the false-positive rate at the threshold giving ≥90% recall
+  — the "block the IP" operating point. The pill flags how far above no-skill the model got.</p>
+  <div id="scenarios"></div>
+</section>
+
+<section>
+  <h2>What carried the signal</h2>
+  <p>Top permutation-importance features (PR-AUC drop when shuffled) at the winning per-source-IP
+  level. These are exactly the host-aggregate quantities the per-flow view cannot express:</p>
+  <div id="feats" class="card" style="padding-top:18px"></div>
+</section>
+
+<section>
+  <h2>Caveats — read the numbers honestly</h2>
+  <ul class="clean">
+    <li><b>Small per-IP sample.</b> 13 hosts × 5 episodes = 65 host-rows per scenario; a
+    grouped split leaves ~26 test rows with ~6 positives. A per-IP PR-AUC of <b>1.000</b>
+    (recon) means "no mistakes on 6 test hosts," not a law of nature. Treat per-IP/per-window
+    figures as <i>direction</i>; they need more episodes and multi-seed runs to pin down.</li>
+    <li><b>Single seed / single split.</b> Everything here is seed 0, one 70/30 grouped split.
+    No confidence intervals yet — the next step is a seed sweep to get mean ± spread.</li>
+    <li><b>Per-window label noise.</b> The 60-second task labels a window by its host's role,
+    so a compromised host's quiet minutes count as positives. That depresses the sparse-attack
+    numbers and is a labeling choice, not a model failure. An <code>activity</code> label
+    (window positive only if it contains attack flows) is the cleaner alternative.</li>
+    <li><b>No true fan-out feature yet.</b> <code>flows.csv</code> carries no destination IP,
+    so distinct-destination / new-peer-fraction — the sharpest host-level tells for recon and
+    lateral movement — are <i>not</i> in these features. <code>n_flows</code> and the REJ
+    fraction are standing in as proxies. Emitting <code>dst_ip</code> and adding real fan-out
+    features is the clearest path to improving the per-IP and per-window levels.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Takeaways</h2>
+  <ul class="clean">
+    <li>The benign-twin design works: <b>per-flow detection is deliberately hard</b>, and the
+    phase-1 goal — pushing detection to the host level — is validated. Per-IP aggregation beats
+    per-flow in all four scenarios.</li>
+    <li><b>Per source IP is the right primary unit</b> for this range. Per-minute windows help
+    the bursty attack (recon) and are the hook for temporal features, but need cleaner labels
+    to help the sparse ones.</li>
+    <li>The top features are all host-aggregate quantities — which is the argument for building
+    <b>phase-2 fan-out features</b> (distinct-dst, new-peer fraction, push/upload volume, rhythm)
+    on top of a dataset that emits destinations.</li>
+  </ul>
+</section>
+
+<footer>
+  Synthetic Cyber Range (x86 / VirtualBox port) · phase-1 reality-gap baseline.
+  Reproduce: <code>.venv/bin/python ml/train_baseline.py --flows build/dataset-&lt;scenario&gt;/flows.csv
+  --task {flow|host|interval} --group-by episode</code>.
+</footer>
+</div>
+
+<div id="tip"></div>
+
+<script>
+const DATA = {
+  recon:    {label:"Reconnaissance", tag:"T1595", flows:7505,
+    flow:{pr:0.479, ns:0.216, roc:0.850, fpr:0.250, tp:261, fp:300, fn:434, tn:2228, pos:695, rows:3223},
+    host:{pr:1.000, ns:0.231, roc:1.000, fpr:0.000, tp:5, fp:0, fn:1, tn:20, pos:6, rows:26},
+    intv:{pr:0.961, ns:0.231, roc:0.975, fpr:0.000, tp:22, fp:0, fn:2, tn:80, pos:24, rows:104},
+    feats:[["n_flows",0.261],["bytes_per_s_max",0.136],["cs_frac_REJ",0.111],["svc_frac_(none)",0.030],["pkts_total_std",0.024]]},
+  lateral:  {label:"Lateral Movement", tag:"T1021 · T1570", flows:4841,
+    flow:{pr:0.345, ns:0.076, roc:0.929, fpr:0.116, tp:73, fp:131, fn:78, tn:1708, pos:151, rows:1990},
+    host:{pr:0.765, ns:0.231, roc:0.925, fpr:0.150, tp:3, fp:1, fn:3, tn:19, pos:6, rows:26},
+    intv:{pr:0.374, ns:0.231, roc:0.659, fpr:0.775, tp:9, fp:9, fn:15, tn:71, pos:24, rows:104},
+    feats:[["cs_frac_REJ",0.245],["resp_ip_bytes_std",0.137],["resp_bytes_mean",0.050],["duration_min",0.026],["bytes_per_s_mean",0.018]]},
+  exfil:    {label:"Exfiltration to Cloud", tag:"T1567.002", flows:4274,
+    flow:{pr:0.235, ns:0.013, roc:0.975, fpr:0.038, tp:1, fp:1, fn:22, tn:1716, pos:23, rows:1740},
+    host:{pr:0.814, ns:0.231, roc:0.908, fpr:0.350, tp:4, fp:3, fn:2, tn:17, pos:6, rows:26},
+    intv:{pr:0.324, ns:0.231, roc:0.634, fpr:0.725, tp:6, fp:9, fn:18, tn:71, pos:24, rows:104},
+    feats:[["svc_frac_http",0.273],["duration_std",0.133],["bytes_per_s_mean",0.086],["n_flows",0.079],["resp_bytes_mean",0.077]]},
+  combined: {label:"Combined (all three)", tag:"multi-class", flows:16620,
+    flow:{pr:0.434, ns:0.104, roc:0.928, fpr:0.127, tp:210, fp:267, fn:301, tn:4145, pos:511, rows:4923},
+    host:{pr:0.881, ns:0.231, roc:0.947, fpr:0.220, tp:11, fp:1, fn:4, tn:49, pos:15, rows:65},
+    intv:{pr:0.369, ns:0.234, roc:0.605, fpr:0.860, tp:16, fp:17, fn:45, tn:183, pos:61, rows:261},
+    feats:[["svc_frac_http",0.156],["orig_bytes_mean",0.125],["bytes_per_s_mean",0.045],["svc_frac_ssl",0.033],["bytes_per_s_max",0.030]]},
+};
+const ORDER = ["recon","lateral","exfil","combined"];
+const LV = [["flow","Per flow","s1","var(--series-1)"],
+            ["host","Per source IP","s2","var(--series-2)"],
+            ["intv","Per IP / 60s","s3","var(--series-3)"]];
+const fmt = x => x.toFixed(3);
+const pct = x => (x*100).toFixed(1)+"%";
+
+/* ---- headline tiles ---- */
+(function(){
+  const t = document.getElementById("tiles");
+  const cards = [
+    {k:"Recon", a:DATA.recon.flow.pr, b:DATA.recon.host.pr},
+    {k:"Lateral", a:DATA.lateral.flow.pr, b:DATA.lateral.host.pr},
+    {k:"Exfil", a:DATA.exfil.flow.pr, b:DATA.exfil.host.pr},
+    {k:"Combined", a:DATA.combined.flow.pr, b:DATA.combined.host.pr},
+  ];
+  t.innerHTML = cards.map(c=>`
+    <div class="tile">
+      <div class="k">${c.k}</div>
+      <div class="v">${fmt(c.a)} <span class="arrow">→</span> ${fmt(c.b)}</div>
+      <div class="s">flow → per-IP PR-AUC &nbsp;(×${(c.b/c.a).toFixed(1)})</div>
+    </div>`).join("");
+})();
+
+/* ---- grouped bar chart ---- */
+(function(){
+  const svg = document.getElementById("chart");
+  const W=880, H=360, padL=40, padR=16, padT=16, padB=52;
+  const plotW=W-padL-padR, plotH=H-padT-padB;
+  const y = v => padT + plotH*(1-v);
+  const groups = ORDER.length, gGap=26;
+  const gW = (plotW - gGap*(groups-1))/groups;
+  const barGap=6, bW=(gW - barGap*2)/3;
+  const NS="http://www.w3.org/2000/svg";
+  const el=(n,a)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);return e;};
+  svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+
+  // gridlines + y ticks
+  for(let i=0;i<=5;i++){
+    const v=i/5, yy=y(v);
+    svg.appendChild(el("line",{class:i===0?"axis-line":"grid-line",x1:padL,y1:yy,x2:W-padR,y2:yy}));
+    const tx=el("text",{class:"tick-txt",x:padL-8,y:yy+3,"text-anchor":"end"});tx.textContent=v.toFixed(1);svg.appendChild(tx);
+  }
+  const yl=el("text",{class:"tick-txt",x:padL-28,y:padT+plotH/2,"text-anchor":"middle",
+    transform:`rotate(-90 ${padL-28} ${padT+plotH/2})`});yl.textContent="PR-AUC";svg.appendChild(yl);
+
+  const tip=document.getElementById("tip");
+  const show=(e,html)=>{tip.innerHTML=html;tip.style.opacity=1;tip.style.left=e.clientX+"px";tip.style.top=e.clientY+"px";};
+  const hide=()=>{tip.style.opacity=0;};
+
+  ORDER.forEach((sc,gi)=>{
+    const gx=padL+gi*(gW+gGap);
+    const d=DATA[sc];
+    LV.forEach((lv,bi)=>{
+      const m=d[lv[0]], x=gx+bi*(bW+barGap), h=plotH*m.pr, yy=y(m.pr);
+      const r=el("rect",{class:"bar",x:x,y:yy,width:bW,height:Math.max(h,1),rx:4,ry:4,fill:lv[3]});
+      r.addEventListener("mousemove",e=>show(e,
+        `<b>${d.label}</b> · ${lv[1]}<br>PR-AUC <b>${fmt(m.pr)}</b> <span class="mut">(no-skill ${fmt(m.ns)})</span><br>`+
+        `<span class="mut">ROC ${fmt(m.roc)} · ${m.pos} pos / ${m.rows} test rows</span>`));
+      r.addEventListener("mouseleave",hide);
+      svg.appendChild(r);
+      const vl=el("text",{class:"bar-lbl",x:x+bW/2,y:yy-4});vl.textContent=fmt(m.pr);svg.appendChild(vl);
+      // no-skill dash over this bar
+      const ny=y(m.ns);
+      svg.appendChild(el("line",{class:"ns-line",x1:x-1,y1:ny,x2:x+bW+1,y2:ny}));
+    });
+    const gt=el("text",{class:"grp-txt",x:gx+gW/2,y:H-padB+22,"text-anchor":"middle"});
+    gt.textContent=d.label.replace(" (all three)","");svg.appendChild(gt);
+    const gt2=el("text",{class:"tick-txt",x:gx+gW/2,y:H-padB+37,"text-anchor":"middle"});
+    gt2.textContent=d.tag;svg.appendChild(gt2);
+  });
+})();
+
+/* ---- per-scenario tables ---- */
+(function(){
+  const host=document.getElementById("scenarios");
+  const pill=(pr,ns)=>{const r=pr/ns; if(r>=3)return `<span class="pill g">×${r.toFixed(1)} lift</span>`;
+    if(r>=1.5)return `<span class="pill w">×${r.toFixed(1)} lift</span>`;
+    return `<span class="pill b">×${r.toFixed(1)} — ~no skill</span>`;};
+  host.innerHTML = ORDER.map(sc=>{
+    const d=DATA[sc];
+    const best=Math.max(d.flow.pr,d.host.pr,d.intv.pr);
+    const row=(lv)=>{const m=d[lv[0]]; const isBest=m.pr===best;
+      return `<tr class="${isBest?'best':''}">
+        <td class="lvl"><span class="dot" style="background:${lv[3]}"></span>${lv[1]}</td>
+        <td><b>${fmt(m.pr)}</b></td><td>${fmt(m.ns)}</td><td>${pill(m.pr,m.ns)}</td>
+        <td>${fmt(m.roc)}</td><td>${pct(m.fpr)}</td>
+        <td>${m.tp}/${m.fp}/${m.fn}/${m.tn}</td><td>${m.pos}/${m.rows}</td></tr>`;};
+    return `<div style="margin:22px 0 8px">
+      <div class="scenario-head"><h3 style="margin:0">${d.label}</h3>
+        <span class="tag">${d.tag} · ${d.flows.toLocaleString()} flows · 5 episodes</span></div>
+      <div class="scroll"><table>
+        <thead><tr><th>Level</th><th>PR-AUC</th><th>No-skill</th><th></th><th>ROC-AUC</th>
+          <th>FPR@0.9</th><th>TP/FP/FN/TN</th><th>pos/test</th></tr></thead>
+        <tbody>${LV.map(row).join("")}</tbody>
+      </table></div></div>`;
+  }).join("");
+})();
+
+/* ---- feature lists (per-IP level) ---- */
+(function(){
+  const host=document.getElementById("feats");
+  host.innerHTML = ORDER.map(sc=>{
+    const d=DATA[sc]; const max=d.feats[0][1];
+    return `<h3 style="margin-top:14px">${d.label} <span class="tag" style="font-weight:400">· per source IP</span></h3>`+
+      d.feats.map(f=>{
+        const w=Math.max(4,(f[1]/max)*100);
+        return `<div style="display:flex;align-items:center;gap:10px;margin:4px 0">
+          <span class="feat" style="flex:0 0 190px"><span class="w">${f[0]}</span></span>
+          <span style="flex:1;height:8px;background:var(--surface-2);border-radius:4px;overflow:hidden">
+            <span style="display:block;height:100%;width:${w}%;background:var(--series-2);border-radius:4px"></span></span>
+          <span class="feat" style="flex:0 0 52px;text-align:right">${f[1].toFixed(3)}</span></div>`;
+      }).join("");
+  }).join("");
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+# Lateral movement in the full benign world [Phase 3 increment 2].
+# Connect (T1021) + tool push (T1570) to a subset of the pool, on top of the
+# constant benign substrate from _benign_world.yaml — so the mover must be told
+# apart from legitimate admin/orchestration hosts that fan out and push files in
+# every episode.
+#
+#   for s in 61 62 63 64 65; do bash scripts/run_episode.sh config/episodes/world-lateral.yaml --seed $s; done
+extends: _benign_world.yaml
+
+episode:
+  activity: lateral_movement
+  randomize:
+    malicious:
+      lateral_fanout: [3, 8]           # how many peers to move to
+      lateral_ports: [445, 22]         # exec method = the port set
+      lateral_gap_ms: [500, 4000]
+      lateral_passes: [1, 2]
+      tool_bytes: [100000, 5000000]    # pushed tool size (overlaps admin pushes)

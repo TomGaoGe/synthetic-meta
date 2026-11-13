@@ -1,0 +1,16 @@
+# Tunnel attack in the full benign world [Phase 3 increment 2].
+# Quiet plain-HTTP beacon (service_port_match) on top of the constant benign
+# substrate (pool + cloud sink + archetypes) from _benign_world.yaml.
+#
+#   for s in 71 72 73 74 75; do bash scripts/run_episode.sh config/episodes/world-tunnel.yaml --seed $s; done
+extends: _benign_world.yaml
+
+episode:
+  activity: tunnel
+  randomize:
+    malicious:
+      check_in_interval_s: [20, 60]    # the real signal: a regular-ish rhythm
+      jitter_pct: [10, 40]
+      payload_bytes: [128, 1024]        # small, so beacon flows overlap benign bytes
+      requests_per_checkin: [2, 6]
+      service_port_match: true          # quiet plain-HTTP beacon on tunnel_match

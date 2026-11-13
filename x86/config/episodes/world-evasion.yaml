@@ -1,0 +1,22 @@
+# Defense evasion in the full benign world [stealthier C2 variant].
+# The SAME quiet plain-HTTP beacon as world-tunnel (service=http on the match
+# port, on top of the constant benign substrate), but tuned to EVADE detection:
+# longer, highly-jittered check-ins with benign-sized payloads, so the regular
+# rhythm + byte shape that give the plain tunnel away are blurred into the
+# browsing crowd. Only the label differs (defense_evasion); it reuses the beacon
+# behaviour, sink, labeler and ML path unchanged. ATT&CK TA0005 — the network-
+# visible slice of defense evasion (blend C2 into normal traffic).
+#
+#   for s in 51 52 53 54 55 56; do bash scripts/run_episode.sh config/episodes/world-evasion.yaml --seed $s; done
+extends: _benign_world.yaml
+
+episode:
+  activity: defense_evasion
+
+  randomize:
+    malicious:
+      service_port_match: true          # service=http, like benign browsing
+      check_in_interval_s: [45, 120]    # slow + irregular (vs tunnel's tighter beat)
+      jitter_pct: [40, 80]              # high jitter blurs the check-in rhythm
+      payload_bytes: [128, 1024]        # matched to benign browse byte sizes
+      requests_per_checkin: [1, 3]
