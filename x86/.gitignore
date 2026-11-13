@@ -1,0 +1,3 @@
+# Local Python venv for the ml/ baseline (created via ml/requirements.txt)
+.venv/
+__pycache__/

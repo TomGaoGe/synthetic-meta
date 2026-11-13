@@ -1,0 +1,60 @@
+# Protocol-tunneling scenario (ATT&CK T1571 / T1572 / T1095).
+#
+# A "compromised" workstation (the client VM) runs a chisel tunnel to an
+# external endpoint (the c2 VM), carrying periodic beacon traffic. Alongside it,
+# a benign twin on the same workstation makes ordinary web requests to the same
+# endpoint. Both cross the router, where Zeek observes them; the orchestrator
+# records exactly which flows were the tunnel so they can be labeled afterwards.
+#
+# The ML signal the mentor named — service<->port agreement, bytes/duration/
+# pkt-count — lives inside each flow and appears early, which is why this attack
+# fits the per-IP / per-flow early-detection task.
+
+scenario:
+  name: protocol-tunneling
+  attack_class: protocol_tunneling
+  mitre: [T1571, T1572, T1095]
+
+  actors:
+    attacker: client      # compromised workstation (lab VM name)
+    endpoint: c2          # external tunnel + benign web endpoint (lab VM name)
+
+  malicious:
+    tool: chisel
+    # Intermittent tunnel: each check-in opens a chisel tunnel, moves a little
+    # data, tears it down -> one labeled tunnel flow per check-in. Reality-gap
+    # knobs: randomize these per episode for a diverse attacker population.
+    knobs:
+      check_in_interval_s: 30    # seconds between check-ins
+      jitter_pct: 20             # +/- randomization on the interval
+      payload_bytes: 512         # bytes per request moved through the tunnel
+      requests_per_checkin: 3    # requests moved per check-in
+      # false: tunnel on a port whose expected service (TLS/8443) disagrees with
+      #        the actual protocol chisel speaks (HTTP/WebSocket) -> easy signal.
+      # true:  tunnel on the same port the benign web twin uses -> hard signal.
+      service_port_match: false
+
+  benign_twin:
+    # Legitimate use of the same protocol to the same endpoint. The only thing
+    # that differs from the attack is intent/cadence/duration — so the model has
+    # to learn behavior, not a trivial "who is talking to c2" shortcut.
+    #   ghosts:     GHOSTS Lite NPC traffic (default; realistic, validated on
+    #               metal — see docs/benign-ghosts.md; builds from source once)
+    #   web_browse: built-in shell generator (no-build fallback)
+    generator: ghosts
+    knobs:
+      requests_per_min: 12
+      jitter_pct: 40
+
+  schedule:
+    warmup_s: 90          # benign-twin-only baseline before the attack starts
+    attack_duration_s: 300
+    cooldown_s: 30        # benign-twin-only tail after the attack stops
+
+  # Unprivileged ports so the generators run as labuser (no sudo). 8443 is a
+  # conventional TLS port, so plaintext HTTP/WebSocket there is still a
+  # service<->port mismatch; 8080 is the benign web port.
+  ports:
+    benign: 8080          # c2's benign web target
+    tunnel_mismatch: 8443 # used when service_port_match is false
+    # when service_port_match is true the tunnel reuses the benign port (8080)

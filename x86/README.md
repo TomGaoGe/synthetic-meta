@@ -50,7 +50,28 @@ Everything else is installed automatically by `make bootstrap`.
 
 ---
 
-## First-Time Setup
+## Launching on AWS (from your laptop)
+
+`aws/ec2_lab.sh` standardizes the EC2 side: it launches an Ubuntu 24.04
+`*.metal` host (60 GB gp3 root, SSH open only to your current IP, auto power-off
+4 h after each boot), syncs this `x86/` directory to it, and runs `make` targets
+there. Needs AWS CLI v2 configured (`aws configure` or `aws sso login`).
+
+```bash
+cd x86
+aws/ec2_lab.sh up                          # launch + make bootstrap on the host (~15–25 min)
+aws/ec2_lab.sh run up test                 # build the 3-VM lab and validate it
+aws/ec2_lab.sh run install-zeek demo       # Zeek capture demo
+aws/ec2_lab.sh fetch-logs                  # → build/zeek-logs-aws/
+aws/ec2_lab.sh stop                        # stop paying for compute (~$4/h for c5.metal)
+```
+
+Override defaults with env vars, e.g. `INSTANCE_TYPE=m5zn.metal AWS_REGION=us-east-2 aws/ec2_lab.sh up`.
+New AWS accounts usually have a vCPU quota below what a metal instance needs
+(c5.metal = 96, m5zn.metal = 48); the script checks and prints the quota-increase
+command. `aws/ec2_lab.sh --help` lists all commands.
+
+## First-Time Setup (on the Linux host)
 
 ```bash
 cd /path/to/Capstone/x86
@@ -336,7 +357,12 @@ cloud-init status
 - **`VBoxManage: VT-x is disabled`** — you're not on a bare-metal host.
   Regular EC2 instances expose no VT-x to the guest. Switch to a `*.metal`
   instance family.
-- **`make up` hangs on `wait-ssh`** — the VM may have booted but cloud-init
+- **`VERR_VMX_IN_VMX_ROOT_MODE` / "VirtualBox can't operate in VMX root
+  mode"** — the KVM module is loaded (kernels ≥ 6.12 grab VT-x as soon as
+  `kvm_intel` loads). `sudo modprobe -r kvm_intel kvm`; `make bootstrap` does
+  this and blacklists it.
+- **`make up` hangs on `wait-ssh`** — check the serial console log first:
+  `tail -f build/vms/<vm>/console.log`. The VM may have booted but cloud-init
   failed. `VBoxManage startvm <vm> --type gui` on a workstation, or use
   `VBoxManage controlvm <vm> screenshotpng /tmp/s.png` on a headless host to
   see the console.
@@ -346,10 +372,54 @@ cloud-init status
 
 ---
 
+## Attack Scenarios (labeled dataset generation)
+
+Beyond the plain Zeek demo, the lab can run **attack scenarios** that generate
+labeled traffic for ML training. Each scenario pairs a malicious generator with
+a **benign twin** (legitimate traffic that looks similar), runs both across the
+Zeek sensor on the router, and labels the resulting flows from an out-of-band
+ground-truth manifest — never from the traffic itself, so the labels can't leak
+into the features.
+
+Topology for scenarios adds an external segment `netC` (10.10.3.0/24) and a `c2`
+endpoint (10.10.3.2); the `client` VM doubles as the compromised workstation.
+Rebuild after pulling these changes so the new VM/segment exist:
+
+```bash
+aws/ec2_lab.sh run rebuild            # or: make rebuild   (on the host)
+```
+
+**Protocol tunneling** (ATT&CK T1571/T1572/T1095), using `chisel`:
+
+```bash
+make install-chisel                   # one-time, installs chisel on client + c2
+make scenario-tunneling               # → build/datasets/tunnel-<ts>/
+#   labeled.csv        behavioral features + label (benign | protocol_tunneling)
+#   ground_truth.json  attacker/endpoint/port/time window used for labeling
+#   zeek/*.log         raw Zeek logs for the run
+```
+
+The tunnel is **intermittent**: the implant checks in on an interval, each
+check-in opening a chisel tunnel, moving a little data, and tearing it down — so
+every check-in is a distinct labeled flow (dozens per host per episode), which is
+both realistic and what gives enough samples to train on. Knobs live in
+`config/scenarios/tunneling.yaml` (`check_in_interval_s`, `jitter_pct`,
+`payload_bytes`, `requests_per_checkin`, and `service_port_match` — the
+reality-gap lever that makes the tunnel blend into the benign twin). Randomize
+them per episode for a diverse attacker population.
+
+Layout: `config/scenarios/` (parameterized scenarios), `activities/benign` and
+`activities/malicious` (generators), `labeling/label_flows.py` (manifest↔Zeek
+join). Lateral movement needs per-host segmentation (it's east-west, so a single
+router-sensor can't see it) and is a later milestone.
+
 ## Known Limitations
 
-1. **Bare-metal required on AWS.** VirtualBox needs VT-x / AMD-V; no nested
-   virt is exposed on regular EC2 instances. Use `*.metal`.
+1. **Bare-metal required on AWS.** VirtualBox needs VT-x / AMD-V. Use
+   `*.metal`, with a root EBS volume of at least 40 GB (the AMI default of
+   8 GB is too small for the base VDI plus three clones). Since Feb 2026 AWS
+   exposes nested VT-x on C8i/M8i/R8i virtual instances, but that path is
+   only documented for KVM/Hyper-V and has not been tested with this lab.
 2. **Ubuntu/Debian only in `bootstrap.sh`.** Other distros work but you'll
    install packages manually (`VirtualBox`, `qemu-utils`, `genisoimage`,
    `python3-yaml`, `python3-jinja2`).

@@ -26,19 +26,70 @@ if [[ $EUID -ne 0 ]]; then
     SUDO="sudo"
 fi
 
+APT=(apt-get -o DPkg::Lock::Timeout=600)
+
+# ── Kernel compatibility ───────────────────────────────────────────────────────
+# Ubuntu 24.04 cloud images now track the rolling kernel (7.x on AWS). Ubuntu's
+# VirtualBox 7.0.16 DKMS module fails to link against it (modpost: vboxdrv uses
+# KVM-namespaced symbols). Pin the host to the 24.04 GA kernel (6.8), which that
+# VirtualBox supports, and exit with REBOOT_REQUIRED so the caller reboots and
+# re-runs bootstrap. aws/ec2_lab.sh does this automatically.
+REBOOT_REQUIRED=3
+KVER="$(uname -r)"
+if [[ "$(printf '%s\n' "$(cut -d. -f1-2 <<<"$KVER")" 6.8 | sort -V | tail -1)" != "6.8" ]]; then
+    FLAVOR="${KVER##*-}"
+    LTS_META="linux-${FLAVOR}-lts-24.04"
+    if [[ "$FLAVOR" == "generic" ]] || ! apt-cache show "$LTS_META" &>/dev/null; then
+        die "Kernel ${KVER} is too new for Ubuntu's VirtualBox 7.0 and no ${LTS_META} package exists. Boot a 6.8 kernel, or install VirtualBox 7.2+ from Oracle's apt repo."
+    fi
+    log_warn "Kernel ${KVER} is too new for Ubuntu's VirtualBox 7.0 — switching to the 24.04 GA kernel (${LTS_META})..."
+    # Drop the rolling-kernel metapackages (so apt stops pulling 7.x), the 7.x
+    # headers (so DKMS stops targeting it), and any half-configured VirtualBox
+    # from an earlier failed attempt. Do this before installing anything: apt
+    # exits non-zero while broken packages are pending. The running 7.x image
+    # stays until reboot.
+    REMOVE=()
+    for p in "linux-${FLAVOR}" "linux-image-${FLAVOR}" "linux-headers-${FLAVOR}" "linux-headers-${KVER}" \
+             virtualbox-qt virtualbox virtualbox-dkms; do
+        dpkg -s "$p" &>/dev/null && REMOVE+=("$p")
+    done
+    if ((${#REMOVE[@]})); then
+        $SUDO DEBIAN_FRONTEND=noninteractive "${APT[@]}" remove -y "${REMOVE[@]}"
+    fi
+    $SUDO "${APT[@]}" update -qq
+    $SUDO DEBIAN_FRONTEND=noninteractive "${APT[@]}" install -y "$LTS_META"
+
+    GA_KVER="$(ls /boot/vmlinuz-6.8.*-"${FLAVOR}" 2>/dev/null | sed 's|^/boot/vmlinuz-||' | sort -V | tail -1)"
+    [[ -n "$GA_KVER" ]] || die "Installed ${LTS_META} but found no /boot/vmlinuz-6.8.*-${FLAVOR}"
+    echo "GRUB_DEFAULT=\"Advanced options for Ubuntu>Ubuntu, with Linux ${GA_KVER}\"" \
+        | $SUDO tee /etc/default/grub.d/99-lab-kernel.cfg >/dev/null
+    $SUDO update-grub 2>/dev/null
+    $SUDO grep -q "menuentry 'Ubuntu, with Linux ${GA_KVER}'" /boot/grub/grub.cfg \
+        || die "GRUB has no entry for ${GA_KVER}; check /etc/default/grub.d/99-lab-kernel.cfg"
+
+    log_warn "Host pinned to kernel ${GA_KVER}. REBOOT REQUIRED: sudo reboot, then re-run 'make bootstrap'."
+    exit "$REBOOT_REQUIRED"
+fi
+
 # ── APT packages ───────────────────────────────────────────────────────────────
 log_info "Installing APT packages..."
-PKGS=(virtualbox qemu-utils genisoimage python3-yaml python3-jinja2 openssh-client curl ca-certificates lsof iproute2)
+PKGS=(virtualbox dkms "linux-headers-$(uname -r)" qemu-utils genisoimage python3-yaml python3-jinja2 openssh-client curl ca-certificates lsof iproute2)
 MISSING=()
+# dpkg -s also succeeds for removed packages that left config files ("rc"),
+# so check the full status.
+pkg_installed() {
+    [[ "$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null)" == "install ok installed" ]]
+}
 for p in "${PKGS[@]}"; do
-    if ! dpkg -s "$p" &>/dev/null; then
+    if ! pkg_installed "$p"; then
         MISSING+=("$p")
     fi
 done
 if ((${#MISSING[@]})); then
     log_info "Missing packages: ${MISSING[*]}"
-    $SUDO apt-get update -qq
-    $SUDO apt-get install -y "${MISSING[@]}"
+    # Lock timeout: on a fresh cloud host unattended-upgrades often holds the apt lock
+    $SUDO "${APT[@]}" update -qq
+    $SUDO DEBIAN_FRONTEND=noninteractive "${APT[@]}" install -y "${MISSING[@]}"
 else
     log_ok "All APT packages already installed"
 fi
@@ -48,10 +99,30 @@ if ! lsmod | grep -q '^vboxdrv'; then
     log_info "Loading vboxdrv kernel module..."
     if ! $SUDO modprobe vboxdrv 2>/dev/null; then
         log_warn "modprobe vboxdrv failed; running /sbin/vboxconfig to rebuild kernel modules..."
-        $SUDO /sbin/vboxconfig || die "Failed to build VirtualBox kernel modules. Ensure linux-headers-$(uname -r) and dkms are installed."
+        # /sbin/vboxconfig ships only with Oracle's packages; Ubuntu's uses DKMS.
+        if [[ -x /sbin/vboxconfig ]]; then
+            $SUDO /sbin/vboxconfig
+        else
+            $SUDO dkms autoinstall -k "$(uname -r)" && $SUDO modprobe vboxdrv
+        fi || die "Failed to build VirtualBox kernel modules. Ensure linux-headers-$(uname -r) and dkms are installed."
     fi
 fi
 lsmod | grep -q '^vboxdrv' && log_ok "vboxdrv module loaded" || die "vboxdrv still not loaded"
+
+# ── KVM conflict ───────────────────────────────────────────────────────────────
+# Kernels >= 6.12 make KVM enable VT-x as soon as kvm_intel/kvm_amd loads, and
+# VirtualBox then fails with VERR_VMX_IN_VMX_ROOT_MODE. AWS Ubuntu kernels
+# autoload kvm on .metal hosts, so unload it now and blacklist it for reboots.
+if lsmod | grep -Eq '^kvm_(intel|amd)'; then
+    log_warn "KVM module loaded — unloading it so VirtualBox can use VT-x/AMD-V..."
+    $SUDO modprobe -r kvm_intel kvm_amd kvm 2>/dev/null \
+        || die "Could not unload KVM (something is using it). Stop other VMs/libvirt and re-run."
+fi
+if [[ ! -f /etc/modprobe.d/blacklist-kvm-for-vbox.conf ]]; then
+    printf 'blacklist kvm_intel\nblacklist kvm_amd\n' \
+        | $SUDO tee /etc/modprobe.d/blacklist-kvm-for-vbox.conf >/dev/null
+    log_ok "Blacklisted kvm_intel/kvm_amd (/etc/modprobe.d/blacklist-kvm-for-vbox.conf)"
+fi
 
 # ── SSH key ────────────────────────────────────────────────────────────────────
 SSH_KEY_PATH="$(yaml_get "${CONFIG_FILE}" '.lab.defaults.user.ssh_public_key_path')"

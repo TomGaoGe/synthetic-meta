@@ -32,9 +32,19 @@ scp -F "$SSH_CONFIG" "${REPO_ROOT}/zeek/policy/json-logs.zeek" "router:~/json-lo
 $SSH_CMD "sudo mv ~/json-logs.zeek ${ZEEK_POLICY_DIR}/json-logs.zeek"
 
 # ── Start Zeek ────────────────────────────────────────────────────────────────
+# Optional BPF capture filter. Set ZEEK_FILTER to restrict capture to the lab
+# segments (e.g. 'net 10.10.0.0/16') so management-plane SSH over the NAT NIC
+# never lands in the dataset. Empty = capture everything (original behaviour).
+ZEEK_FILTER="${ZEEK_FILTER:-}"
+FILTER_ARG=""
+if [[ -n "$ZEEK_FILTER" ]]; then
+    FILTER_ARG="-f \"${ZEEK_FILTER}\""
+    log_info "Capture filter: ${ZEEK_FILTER}"
+fi
+
 # Brace group: plain `cd && nohup zeek ... &` backgrounds `(cd && nohup zeek)`, so SSH blocks.
 log_info "Starting Zeek on router (interface: any)..."
-$SSH_CMD "sudo bash -c 'cd ${ZEEK_LOG_DIR} && { nohup /opt/zeek/bin/zeek -i any -C ${ZEEK_POLICY_DIR}/json-logs.zeek > /tmp/zeek-stdout.log 2>&1 & echo \$! > ${ZEEK_PID_FILE}; }'"
+$SSH_CMD "sudo bash -c 'cd ${ZEEK_LOG_DIR} && { nohup /opt/zeek/bin/zeek -i any -C ${FILTER_ARG} ${ZEEK_POLICY_DIR}/json-logs.zeek > /tmp/zeek-stdout.log 2>&1 & echo \$! > ${ZEEK_PID_FILE}; }'"
 
 # ── Verify ────────────────────────────────────────────────────────────────────
 sleep 2

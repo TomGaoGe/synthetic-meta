@@ -1,0 +1,5 @@
+# Per-VM overrides for c2 (external tunnel/benign endpoint).
+---
+# cpu: 2
+# memory: 2048
+# disk: 20480

@@ -1,0 +1,77 @@
+# Exfiltration to Cloud Storage [T1567.002].
+#
+# The compromised hosts upload bulk data to a cloud-storage service. The lab is
+# offline, so the c2 VM stands in for the cloud: it runs two identical HTTP
+# upload sinks (POST /upload -> tiny ack, so flows are upload-asymmetric,
+# orig_bytes >> resp_bytes). One sink is the BENIGN TWIN (every host does legit
+# uploads all capture long -- backups, photo sync, S3 pushes); the other is the
+# EXFIL channel (compromised hosts only, during the attack window). The sinks are
+# byte-for-byte identical and the destination PORT is excluded from the features,
+# so the model cannot cheat on "talked to the cloud" -- exactly like benign:8080
+# vs tunnel_match:8081 in the quiet-beacon scenario.
+#
+# The point of the benign twin: a compromised host uploads legitimately too, so
+# the model must separate the EXFIL uploads from the host's OWN benign uploads.
+# Per-flow a single exfil object can look like a single benign file; the tell is
+# the per-host TOTAL VOLUME and the cadence REGULARITY over the window. The
+# reality-gap knobs are the size/timing ranges below -- here they OVERLAP benign
+# (the hard setting), so the easy per-flow tells are gone and the residual signal
+# is volume+rhythm (phase-2 territory, same as the beacon).
+#
+#   for s in 31 32 33 34 35; do bash scripts/run_episode.sh config/episodes/exfil-cloud.yaml --seed $s; done
+
+episode:
+  seed: 31
+
+  population:
+    benign_count: 10
+    compromised_count: 3
+
+  ip_pool:
+    cidr: 10.10.1.0/24
+    start: 20
+
+  endpoint: c2
+
+  activity: exfiltration     # selects the attack behavior (default: tunnel)
+
+  ports:
+    benign: 8080             # benign web target + the hosts' cover browsing
+    tunnel_mismatch: 8443    # (unused here; kept so the c2 still starts chisel)
+    tunnel_match: 8081       # (unused here)
+    cloud_upload: 8082       # benign-twin upload sink ("cloud storage")
+    cloud_exfil: 8083        # labeled exfil upload sink (identical to cloud_upload)
+
+  schedule:
+    warmup_s: 40
+    attack_duration_s: 180
+    cooldown_s: 20
+
+  randomize:
+    benign:
+      requests_per_min: [6, 24]
+      jitter_pct: [20, 60]
+      # benign twin: legitimate cloud uploads (backups / photo sync / S3 pushes),
+      # over HTTPS. Each host is drip or bulk (same two shapes exfil uses).
+      bulk_fraction: 0.5                     # P(host is a bulk uploader)
+      upload_object_bytes: [50000, 5000000]  # drip: 50 KB - 5 MB "files"
+      upload_interval_s: [20, 90]            # drip: occasional, irregular
+      upload_jitter_pct: [30, 80]
+      upload_bulk_bytes: [20000000, 200000000]  # bulk: 20-200 MB archive parts
+      upload_bulk_count: [1, 4]                  # bulk: how many parts
+    malicious:
+      # exfil to cloud [T1567.002]; reality-gap knobs = size + timing. Ranges
+      # OVERLAP the benign twin's so neither a single flow nor the drip/bulk
+      # shape gives it away. Each exfil host is randomly drip or bulk.
+      bulk_fraction: 0.5
+      exfil_object_bytes: [50000, 5000000]
+      exfil_interval_s: [20, 90]
+      exfil_jitter_pct: [30, 80]
+      exfil_bulk_bytes: [20000000, 200000000]
+      exfil_bulk_count: [1, 4]
+      # chisel/beacon knobs kept so the plan schema is uniform; unused by exfil.
+      check_in_interval_s: [20, 60]
+      jitter_pct: [10, 40]
+      payload_bytes: [128, 1024]
+      requests_per_checkin: [2, 6]
+      service_port_match: true

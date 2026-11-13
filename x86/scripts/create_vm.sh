@@ -66,6 +66,10 @@ VBoxManage modifyvm "$VM_NAME" \
     --audio-driver none \
     --usb off
 
+# Serial console → file. Ubuntu cloud images log to ttyS0; on a headless host
+# this is the only way to see boot/cloud-init output when SSH never comes up.
+VBoxManage modifyvm "$VM_NAME" --uart1 0x3F8 4 --uartmode1 file "${VM_BUILD}/console.log"
+
 # ── Configure NICs from lab.yaml ──────────────────────────────────────────────
 # NIC1 is always the management NAT with SSH port-forward.
 # Subsequent NICs are VirtualBox internal networks (intnet) for lab segments.

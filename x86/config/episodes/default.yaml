@@ -1,0 +1,50 @@
+# Episode definition: a population of simulated hosts on the client's lab segment,
+# a few of them compromised. Each host is a network namespace with its own source
+# IP (routed + proxy-ARP, so any tool — curl AND chisel — sources from that IP;
+# see docs/episodes.md). The ML target is per-IP: "is this origin IP malicious",
+# decided from the host's flows. Grouped train/test splits use host_id/episode_id.
+#
+# Reality-gap idea: each host draws its own knobs from the ranges below, so the
+# benign and malicious populations are diverse — the model must learn behavior,
+# not memorize one fingerprint.
+
+episode:
+  seed: 1                    # RNG seed → reproducible host population (override per run)
+
+  population:
+    benign_count: 8
+    compromised_count: 2     # a few compromised hosts among many benign
+
+  ip_pool:
+    cidr: 10.10.1.0/24       # same segment as the client; host IPs are secondary
+    start: 20                # first host IP = 10.10.1.20, then .21, .22, ...
+                             # avoids .1 (router), .2 (client), low addresses
+
+  endpoint: c2               # lab VM that serves benign content + hosts the tunnel
+
+  ports:
+    benign: 8080             # c2 content server (benign web target)
+    tunnel_mismatch: 8443    # tunnel port when service_port_match is false
+    tunnel_match: 8081       # plain-HTTP C2 sink when service_port_match is true
+
+  schedule:
+    warmup_s: 60             # benign-only baseline before any tunnel starts
+    attack_duration_s: 300   # compromised hosts beacon during this window
+    cooldown_s: 30           # benign-only tail
+
+  # Per-host knob ranges [min, max]; each host samples uniformly (ints).
+  randomize:
+    benign:
+      requests_per_min: [6, 24]
+      jitter_pct: [20, 60]
+    malicious:
+      # the compromised host ALSO browses benignly (same ranges as benign),
+      # plus these tunnel knobs:
+      check_in_interval_s: [15, 60]
+      jitter_pct: [10, 40]
+      payload_bytes: [256, 2048]
+      requests_per_checkin: [1, 5]
+      # service_port_match stays false for now (tunnel on 8443 = clean mismatch
+      # signal). true would need a separate inner port on c2 (8080 is the content
+      # server); that is a later reality-gap step. See docs/episodes.md.
+      service_port_match: false
