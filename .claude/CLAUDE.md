@@ -4,37 +4,30 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Capstone research on synthetic network traffic. Five independent top-level directories:
+Capstone research on synthetic network traffic. Four independent top-level directories:
 
 | Dir | Purpose |
 |---|---|
-| `arm/`, `x86/` | Two ports of a three-VM routed virtual network lab with Zeek capture on the router — the **data-producing** side |
+| `x86/` | Three-VM routed virtual network lab with Zeek capture on the router — the **data-producing** side |
 | `gan/` | UWF Zeek dataset landing zone: `get_data.sh` + a schema data dictionary in its README |
 | `stan/` | STAN synthesizer pipeline (preprocess → train → generate) — the **data-synthesizing** side |
 | `netshare/` | NetShare GAN baseline: twins of STAN's per-anchor traces, for comparison |
 
 Each is self-contained with its own `Makefile`; there is no root Makefile.
 
-### The VM lab (`arm/` and `x86/`)
+### The VM lab (`x86/`)
 
-CLI-first framework for creating and managing a three-VM routed virtual network lab with Zeek traffic analysis on the router. Topology is identical across platforms: client (10.10.1.2) ↔ router (10.10.1.1/10.10.2.1) ↔ server (10.10.2.2); client and server sit on separate L2 segments so traffic must traverse the router.
+CLI-first framework for creating and managing a three-VM routed virtual network lab with Zeek traffic analysis on the router. Topology: client (10.10.1.2) ↔ router (10.10.1.1/10.10.2.1) ↔ server (10.10.2.2); client and server sit on separate L2 segments so traffic must traverse the router.
 
-Two parallel ports of the same lab:
-
-- **`arm/`** — macOS Apple Silicon + UTM/QEMU. Mixed-arch: arm64 client/server (Apple Hypervisor), amd64 router (QEMU TCG, needed for Zeek). Lab segments are QEMU TCP socket netdevs. VM creation via AppleScript.
-- **`x86/`** — x86_64 Linux + VirtualBox. All VMs native amd64. Lab segments are VirtualBox internal networks (`intnet`). VM creation via `VBoxManage`. Requires bare-metal host (on AWS: `*.metal` instance family — regular EC2 instances don't expose VT-x).
-
-Both share the same `config/lab.yaml` schema, cloud-init templates, Jinja2 rendering, MAC-based netplan matching, SSH port-forward scheme (2201/2202/2203 → 22), demo apps, Zeek policy, and `make` target names. Only the virtualization/networking layer differs.
+x86_64 Linux + VirtualBox. All VMs native amd64. Lab segments are VirtualBox internal networks (`intnet`). VM creation via `VBoxManage`. Requires bare-metal host (on AWS: `*.metal` instance family — regular EC2 instances don't expose VT-x).
 
 ## Common Commands
 
-Run inside `arm/` or `x86/` (each is self-contained):
+Run inside `x86/`:
 
 ```bash
 # One-time setup
-make bootstrap          # Install host deps, download cloud image(s), generate SSH key
-                        # arm/: brew installs cdrtools+qemu, symlinks utmctl, downloads arm64+amd64 images
-                        # x86/: apt installs virtualbox+qemu-utils+genisoimage, converts amd64 image to VDI
+make bootstrap          # apt installs virtualbox+qemu-utils+genisoimage, downloads amd64 cloud image, converts to VDI, generates SSH key
 
 # VM lifecycle (primary workflow)
 make up                 # Create + start + wait-for-SSH (idempotent, main entry point)
@@ -55,78 +48,51 @@ make status             # Show VM statuses
 make demo               # End-to-end: deploy apps, capture, verify logs
 # Individual demo steps: install-zeek, deploy, start-server, start-zeek,
 #                        run-client, stop-zeek, collect-logs, verify
-# (arm/ additionally has check-platform; x86/ drops it — router is native amd64)
 ```
 
 ## Architecture
 
 ### Networking Model
 
-Identical guest-side addressing on both ports; only the host-side transport differs.
+- **Management** — default route for apt/internet and host SSH port forwards: VirtualBox NAT with `--natpf1 "ssh,tcp,127.0.0.1,220x,,22"` (2201/2202/2203 → 22).
+- **Lab segments** — VirtualBox internal networks `lab-netA` / `lab-netB`; no host bridging. Start order is conventional (router first) but not strictly required.
 
-- **Management** — default route for apt/internet and host SSH port forwards:
-  - `arm/`: QEMU user networking with `hostfwd=tcp::220x-:22`
-  - `x86/`: VirtualBox NAT with `--natpf1 "ssh,tcp,127.0.0.1,220x,,22"`
-- **Lab segments** — no host bridging, no vmnet:
-  - `arm/`: QEMU TCP socket netdevs on loopback. Router listens on TCP 10001 (netA) and 10002 (netB); client/server connect. **Router must start first** — `arm/Makefile` enforces this by waiting on ports 10001/10002.
-  - `x86/`: VirtualBox internal networks `lab-netA` / `lab-netB`. No host-side listener; start order is conventional (router first) but not strictly required.
-
-Traffic between client and server must traverse the router on both ports (separate L2 segments).
-
-### VM Architecture
-
-- `arm/`: **mixed** — client/server arm64 native, router amd64 via QEMU TCG (~5-10× slowdown; required because Zeek has no arm64 Linux packages).
-- `x86/`: **all amd64 native** under VT-x/AMD-V (no emulation penalty).
+Traffic between client and server must traverse the router (separate L2 segments).
 
 ### VM Creation Flow
 
-Shared steps (both ports): `scripts/render_cloud_init.py` reads `config/lab.yaml` + per-VM overrides, renders Jinja2 templates (`user-data`, `meta-data`, `network-config`) into `build/<vm>/`; `scripts/create_seed_iso.sh` wraps those into a NoCloud seed ISO.
+`scripts/render_cloud_init.py` reads `config/lab.yaml` + per-VM overrides, renders Jinja2 templates (`user-data`, `meta-data`, `network-config`) into `build/<vm>/`; `scripts/create_seed_iso.sh` wraps those into a NoCloud seed ISO.
 
-Platform-specific step (`scripts/create_vm.sh`):
-
-- `arm/`: AppleScript via `osascript`. Registers both boot disk and seed ISO as UTM drives (raw `-drive` to a file copied into the UTM bundle fails with EPERM under macOS sandbox). Clears UTM's NIC list and injects all networking via QEMU additional arguments.
-- `x86/`: `VBoxManage createvm` → `clonemedium` (base VDI → per-VM VDI) → `modifyvm` (CPU, RAM, EFI, NAT NIC1 with `natpf1`, intnet NIC2/3 with colon-stripped MACs via `--macaddress<N>`) → `storagectl/storageattach` (SATA controller, VDI on port 0, seed ISO as DVD on port 1).
+`scripts/create_vm.sh`: `VBoxManage createvm` → `clonemedium` (base VDI → per-VM VDI) → `modifyvm` (CPU, RAM, EFI, NAT NIC1 with `natpf1`, intnet NIC2/3 with colon-stripped MACs via `--macaddress<N>`) → `storagectl/storageattach` (SATA controller, VDI on port 0, seed ISO as DVD on port 1).
 
 ### Configuration
 
-- `config/lab.yaml` — single source of truth per port. Same schema: `defaults`, `networks`, `vms` with `interfaces`/`routes`/`ip_forwarding`/`ssh_port_forward`/`packages_extra`. Only `networks.*.type` differs (`socket_tcp` with `listen_port` in arm/, `intnet` with `intnet_name` in x86/).
+- `config/lab.yaml` — single source of truth: `defaults`, `networks` (`type: intnet` + `intnet_name`), `vms` with `interfaces`/`routes`/`ip_forwarding`/`ssh_port_forward`/`packages_extra`.
 - `config/vm/*.yaml` — optional per-VM overrides (CPU/RAM/disk/cloud-init flags).
-- Netplan uses MAC-based interface matching (deterministic `52:54:00:xx:xx:xx`) to avoid PCI order dependencies. Same MACs on both ports; `x86/` strips colons before passing to `VBoxManage`.
+- Netplan uses MAC-based interface matching (deterministic `52:54:00:xx:xx:xx`) to avoid PCI order dependencies; colons are stripped before passing to `VBoxManage`.
 
 ### Key Design Constraints
 
-**arm/ (UTM):**
-- Seed ISO must be a UTM-registered drive (raw QEMU `-drive` hits EPERM on macOS sandbox).
-- UTM has no `utmctl create`; AppleScript + `osascript` is the only headless path.
-- UTM's AppleScript port-forward property is broken (error -1700); all port forwards are set via QEMU additional args instead.
-
-**x86/ (VirtualBox):**
 - Host must expose VT-x / AMD-V. On AWS this means a bare-metal instance (`*.metal`); regular EC2 instances will not run VirtualBox.
 - `vboxdrv` kernel module must be loaded. After a kernel upgrade, `sudo /sbin/vboxconfig` rebuilds it (requires `linux-headers-$(uname -r)` + `dkms`).
 - Base VDI is built once in bootstrap (`qemu-img convert -O vdi` + `VBoxManage modifymedium --resize`); per-VM disks are cloned from it via `clonemedium`.
-
-**Both:**
 - All create/start/stop operations are idempotent — check existing state before acting.
 
 ### Build Artifacts
 
-All generated artifacts go to `build/` (gitignored):
+All generated artifacts go to `x86/build/` (gitignored):
 
-- `arm/build/images/` — downloaded Ubuntu cloud images (arm64 + amd64 `.img`)
-- `x86/build/images/` — downloaded amd64 `.img` + converted base `.vdi`
-- `arm/build/<vm>/` — `disk.qcow2`, `seed.iso`, rendered cloud-init files, `create_vm.applescript`
-- `x86/build/<vm>/` — rendered cloud-init files + `seed.iso`
-- `x86/build/vms/<vm>/` — VirtualBox VM directory (`.vbox`, cloned `.vdi`)
+- `build/images/` — downloaded amd64 `.img` + converted base `.vdi`
+- `build/<vm>/` — rendered cloud-init files + `seed.iso`
+- `build/vms/<vm>/` — VirtualBox VM directory (`.vbox`, cloned `.vdi`)
 - `build/zeek-logs/` — collected Zeek output (conn.log, http.log)
 - `host-ssh/config.generated` — SSH client config
 
 ### Scripts Library
 
-`scripts/lib.sh` provides shared helpers used by all bash scripts in that port: repo path resolution, YAML parsing via embedded Python, logging functions (`log_info`, `log_error`, `log_warn`, `log_ok`, `die`), `vm_exists`/`vm_status`/`vm_running` wrappers (UTM `utmctl` in arm/, `VBoxManage` in x86/), and port availability checks. `x86/scripts/lib.sh` also has `mac_to_vbox` for colon-stripping.
+`scripts/lib.sh` provides shared helpers used by all bash scripts: repo path resolution, YAML parsing via embedded Python, logging functions (`log_info`, `log_error`, `log_warn`, `log_ok`, `die`), `vm_exists`/`vm_status`/`vm_running` wrappers around `VBoxManage`, `mac_to_vbox` for colon-stripping, and port availability checks.
 
 ### Demo Application
-
-Identical on both ports (files duplicated in `arm/` and `x86/`):
 
 - `server/app.py` — minimal HTTP server on port 8080: GET /hello → 200, POST /submit → 200, * → 404
 - `client/client_demo.py` — sends fixed sequence of 3 requests with 0.5s delays (for distinguishable Zeek timestamps); validates response codes
@@ -176,6 +142,5 @@ make import    # -> build/twins/<anchor>.parquet
 
 ## Prerequisites
 
-- `arm/`: macOS Apple Silicon, UTM 4.5+, Homebrew, Python 3.9+. `make bootstrap` installs everything else.
 - `x86/`: x86_64 Linux with VT-x/AMD-V exposed (on AWS: bare-metal `*.metal` instance), Ubuntu/Debian preferred (bootstrap uses `apt-get`), Python 3.9+. `make bootstrap` installs VirtualBox, qemu-utils, genisoimage, Python YAML/Jinja2, downloads + converts the cloud image.
 - `stan/`: Python 3.9+ with torch, pandas, numpy, pyarrow, pyyaml. `make bootstrap` installs them; `make get-data` downloads ~1.6 GB of UWF Zeek data.

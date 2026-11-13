@@ -5,12 +5,6 @@ on an x86_64 Linux host using [VirtualBox](https://www.virtualbox.org). Designed
 for AWS bare-metal EC2 (`c5.metal`, `m5.metal`, `i3.metal`, ...) or any other
 x86_64 Linux box with hardware virtualization (VT-x / AMD-V).
 
-This is the x86-Linux counterpart to [`../arm/`](../arm/README.md), which
-targets macOS Apple Silicon + UTM. Program behavior and the `make` workflow are
-the same; the platform-specific layer (VirtualBox instead of UTM, internal
-networks instead of QEMU TCP sockets, `VBoxManage` instead of AppleScript) is
-the only thing that changes.
-
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │  Linux x86_64 Host (e.g. EC2 *.metal)                                    │
@@ -106,9 +100,8 @@ make test
 make install-zeek
 ```
 
-Adds the Zeek OBS APT repo and installs Zeek on the router VM. Much faster
-than the arm/UTM variant because the router is native x86_64 — expect
-**1–2 minutes** instead of 5–10.
+Adds the Zeek OBS APT repo and installs Zeek on the router VM. The router is
+native x86_64, so expect **1–2 minutes**.
 
 ---
 
@@ -278,7 +271,7 @@ make rebuild        # destroy + up
 ## Architecture (summary)
 
 - **Hypervisor** — VirtualBox with VT-x / AMD-V. All three VMs run natively
-  x86_64 (no cross-arch emulation like the arm/UTM variant needs).
+  x86_64 (no cross-arch emulation).
 - **Disk** — Ubuntu 24.04 amd64 cloud image converted once to VDI
   (`qemu-img convert -O vdi`), resized to the configured disk size, and then
   per-VM cloned with `VBoxManage clonemedium`.
@@ -428,17 +421,3 @@ router-sensor can't see it) and is a later milestone.
 4. **Internal networks are host-local.** Lab traffic never leaves the host;
    you cannot bridge `lab-netA` / `lab-netB` to a physical NIC without
    reconfiguring the network type.
-
-## Differences vs the arm/UTM variant
-
-| Aspect | `arm/` (macOS + UTM) | `x86/` (Linux + VirtualBox) |
-|--------|----------------------|-----------------------------|
-| Host | macOS Apple Silicon | x86_64 Linux (bare metal) |
-| Hypervisor | UTM + QEMU (Apple Hypervisor for arm64, TCG for amd64 router) | VirtualBox + VT-x/AMD-V |
-| VM arch | Mixed (arm64 client/server, amd64 router) | All amd64 |
-| Lab links | QEMU TCP socket netdevs (listen/connect on loopback) | VirtualBox internal networks (`intnet`) |
-| Mgmt access | QEMU user net + `hostfwd` | VirtualBox NAT + `--natpf1` |
-| VM creation | AppleScript (UTM has no create CLI) | `VBoxManage createvm/modifyvm` |
-| Router speed | ~5–10× slowdown (TCG emulation) | Native (no slowdown) |
-| Cloud-init | NoCloud seed ISO attached as UTM drive | NoCloud seed ISO attached as SATA DVD |
-| Start-order coupling | Router must start first to open socket listeners | Router starts first by convention (gateway ready); not strictly required |

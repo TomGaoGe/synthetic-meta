@@ -1,6 +1,6 @@
 """Adapter for native Zeek ``conn.log``, in JSON-lines or TSV form.
 
-This is the format the VM lab in ``arm/`` and ``x86/`` produces
+This is the format the VM lab in ``x86/`` produces
 (``LogAscii::use_json = T`` in ``zeek/policy/json-logs.zeek``), and the format
 UWF's parquet files are a renamed derivative of. Having it as a first-class
 adapter means lab captures train directly and generated flows come back out as

@@ -1,7 +1,0 @@
-# Per-VM overrides for client.
-# Any key here takes precedence over lab.defaults in lab.yaml.
-# Leave empty to accept all defaults.
----
-# cpu: 2
-# memory: 2048
-# disk: 20480

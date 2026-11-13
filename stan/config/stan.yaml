@@ -52,6 +52,6 @@ datasets:
     data_root: data
     prefer_format: parquet
   zeek_conn:
-    # Native Zeek conn.log, as the arm/ and x86/ VM labs produce.
-    # Point --data-root at a directory of captures, e.g. ../arm/build/zeek-logs
+    # Native Zeek conn.log, as the x86/ VM lab produces.
+    # Point --data-root at a directory of captures, e.g. ../x86/build/zeek-logs
     data_root: data/zeek

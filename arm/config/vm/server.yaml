@@ -1,5 +1,0 @@
-# Per-VM overrides for server.
----
-# cpu: 2
-# memory: 2048
-# disk: 20480
