@@ -1,0 +1,263 @@
+{
+  "source_manifest": "netshare/../stan/build/traces/manifest.json",
+  "generator": "NetShare (DoppelGANger), key=(dst_ip, label, window); src_ip is the anchor",
+  "caveat": "Flow count is not matched to the real trace; see 'flows' vs 'real.flows'. Series (windows) are generated independently of each other.",
+  "traces": [
+    {
+      "anchor_ip": "143.88.5.14",
+      "file": "143.88.5.14.parquet",
+      "source": "netshare/build/inputs/143.88.5.14/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "flows": 60547,
+      "benign_flows": 42292,
+      "attack_flows": 18255,
+      "benign_pct": 69.8,
+      "tactics": {
+        "Credential Access": 17172,
+        "Reconnaissance": 905,
+        "Defense Evasion": 99,
+        "Initial Access": 79
+      },
+      "switches": 7962,
+      "span_hours": 338.56,
+      "port_only_accuracy": 0.9997,
+      "window": 20,
+      "steps": 10000,
+      "label_in_key": true,
+      "epochs": 323,
+      "real": {
+        "attack_week": "2024-02-25 - 2024-03-03",
+        "flows": 63208,
+        "benign_pct": 69.5,
+        "span_hours": 363.32,
+        "port_only_accuracy": 1.0
+      }
+    },
+    {
+      "anchor_ip": "143.88.8.12",
+      "file": "143.88.8.12.parquet",
+      "source": "netshare/build/inputs/143.88.8.12/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "flows": 67563,
+      "benign_flows": 43726,
+      "attack_flows": 23837,
+      "benign_pct": 64.7,
+      "tactics": {
+        "Credential Access": 22547,
+        "Reconnaissance": 850,
+        "Initial Access": 422,
+        "Defense Evasion": 18
+      },
+      "switches": 17660,
+      "span_hours": 330.28,
+      "port_only_accuracy": 0.9993,
+      "window": 20,
+      "steps": 10000,
+      "label_in_key": true,
+      "epochs": 295,
+      "real": {
+        "attack_week": "2024-03-17 - 2024-03-24",
+        "flows": 68314,
+        "benign_pct": 64.4,
+        "span_hours": 335.99,
+        "port_only_accuracy": 1.0
+      }
+    },
+    {
+      "anchor_ip": "143.88.9.12",
+      "file": "143.88.9.12.parquet",
+      "source": "netshare/build/inputs/143.88.9.12/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "flows": 66259,
+      "benign_flows": 42186,
+      "attack_flows": 24073,
+      "benign_pct": 63.7,
+      "tactics": {
+        "Credential Access": 23085,
+        "Reconnaissance": 765,
+        "Initial Access": 223
+      },
+      "switches": 21909,
+      "span_hours": 326.61,
+      "port_only_accuracy": 0.9949,
+      "window": 20,
+      "steps": 10000,
+      "label_in_key": true,
+      "epochs": 295,
+      "real": {
+        "attack_week": "2024-03-17 - 2024-03-24",
+        "flows": 68763,
+        "benign_pct": 63.9,
+        "span_hours": 335.96,
+        "port_only_accuracy": 1.0
+      }
+    },
+    {
+      "anchor_ip": "143.88.11.10",
+      "file": "143.88.11.10.parquet",
+      "source": "netshare/build/inputs/143.88.11.10/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "flows": 1202,
+      "benign_flows": 673,
+      "attack_flows": 529,
+      "benign_pct": 56.0,
+      "tactics": {
+        "Reconnaissance": 439,
+        "Defense Evasion": 90
+      },
+      "switches": 394,
+      "span_hours": 323.18,
+      "port_only_accuracy": 0.8428,
+      "window": 20,
+      "steps": 10000,
+      "label_in_key": true,
+      "epochs": 10000,
+      "real": {
+        "attack_week": "2024-02-25 - 2024-03-03",
+        "flows": 1197,
+        "benign_pct": 53.9,
+        "span_hours": 334.27,
+        "port_only_accuracy": 0.9265
+      }
+    },
+    {
+      "anchor_ip": "143.88.7.11",
+      "file": "143.88.7.11.parquet",
+      "source": "netshare/build/inputs/143.88.7.11/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "flows": 84834,
+      "benign_flows": 42851,
+      "attack_flows": 41983,
+      "benign_pct": 50.5,
+      "tactics": {
+        "Credential Access": 40793,
+        "Reconnaissance": 840,
+        "Initial Access": 270,
+        "Defense Evasion": 80
+      },
+      "switches": 33867,
+      "span_hours": 327.18,
+      "port_only_accuracy": 0.9976,
+      "window": 20,
+      "steps": 10000,
+      "label_in_key": true,
+      "epochs": 233,
+      "real": {
+        "attack_week": "2024-03-17 - 2024-03-24",
+        "flows": 87442,
+        "benign_pct": 50.1,
+        "span_hours": 335.95,
+        "port_only_accuracy": 1.0
+      }
+    },
+    {
+      "anchor_ip": "143.88.10.12",
+      "file": "143.88.10.12.parquet",
+      "source": "netshare/build/inputs/143.88.10.12/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "flows": 1086,
+      "benign_flows": 255,
+      "attack_flows": 831,
+      "benign_pct": 23.5,
+      "tactics": {
+        "Reconnaissance": 831
+      },
+      "switches": 142,
+      "span_hours": 132.67,
+      "port_only_accuracy": 0.8628,
+      "window": 20,
+      "steps": 10000,
+      "label_in_key": true,
+      "epochs": 10000,
+      "real": {
+        "attack_week": "2024-03-03 - 2024-03-10",
+        "flows": 1138,
+        "benign_pct": 23.8,
+        "span_hours": 133.17,
+        "port_only_accuracy": 0.9323
+      }
+    },
+    {
+      "anchor_ip": "143.88.6.11",
+      "file": "143.88.6.11.parquet",
+      "source": "netshare/build/inputs/143.88.6.11/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "flows": 1434,
+      "benign_flows": 301,
+      "attack_flows": 1133,
+      "benign_pct": 21.0,
+      "tactics": {
+        "Credential Access": 955,
+        "Reconnaissance": 138,
+        "Defense Evasion": 40
+      },
+      "switches": 256,
+      "span_hours": 130.92,
+      "port_only_accuracy": 0.9644,
+      "window": 20,
+      "steps": 10000,
+      "label_in_key": true,
+      "epochs": 10000,
+      "real": {
+        "attack_week": "2024-03-03 - 2024-03-10",
+        "flows": 1612,
+        "benign_pct": 19.9,
+        "span_hours": 132.48,
+        "port_only_accuracy": 0.9758
+      }
+    },
+    {
+      "anchor_ip": "143.88.12.12",
+      "file": "143.88.12.12.parquet",
+      "source": "netshare/build/inputs/143.88.12.12/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "flows": 1313,
+      "benign_flows": 325,
+      "attack_flows": 988,
+      "benign_pct": 24.8,
+      "tactics": {
+        "Credential Access": 818,
+        "Reconnaissance": 135,
+        "Initial Access": 20,
+        "Defense Evasion": 15
+      },
+      "switches": 240,
+      "span_hours": 131.82,
+      "port_only_accuracy": 0.9581,
+      "window": 20,
+      "steps": 10000,
+      "label_in_key": true,
+      "epochs": 10000,
+      "real": {
+        "attack_week": "2024-03-03 - 2024-03-10",
+        "flows": 1463,
+        "benign_pct": 18.0,
+        "span_hours": 133.73,
+        "port_only_accuracy": 0.9727
+      }
+    },
+    {
+      "anchor_ip": "143.88.1.18",
+      "file": "143.88.1.18.parquet",
+      "source": "netshare/build/inputs/143.88.1.18/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "flows": 1652,
+      "benign_flows": 242,
+      "attack_flows": 1410,
+      "benign_pct": 14.6,
+      "tactics": {
+        "Credential Access": 945,
+        "Reconnaissance": 335,
+        "Exfiltration": 60,
+        "Defense Evasion": 55,
+        "Initial Access": 15
+      },
+      "switches": 331,
+      "span_hours": 132.03,
+      "port_only_accuracy": 0.9818,
+      "window": 20,
+      "steps": 10000,
+      "label_in_key": true,
+      "epochs": 10000,
+      "real": {
+        "attack_week": "2024-03-24 - 2024-03-31",
+        "flows": 1769,
+        "benign_pct": 14.9,
+        "span_hours": 132.76,
+        "port_only_accuracy": 0.9757
+      }
+    }
+  ],
+  "missing": []
+}

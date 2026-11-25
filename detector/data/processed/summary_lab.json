@@ -1,0 +1,53 @@
+{
+  "test": {
+    "flows": 253804,
+    "traces": 600,
+    "hosts": 100,
+    "attack_flows": 2581,
+    "attack_episodes": 30,
+    "labels": {
+      "none": 251223,
+      "Reconnaissance": 1011,
+      "Command and Control": 819,
+      "Credential Access": 408,
+      "Lateral Movement": 170,
+      "Defense Evasion": 123,
+      "Exfiltration": 38,
+      "Initial Access": 12
+    }
+  },
+  "train": {
+    "flows": 262308,
+    "traces": 600,
+    "hosts": 100,
+    "attack_flows": 2432,
+    "attack_episodes": 30,
+    "labels": {
+      "none": 259876,
+      "Command and Control": 900,
+      "Reconnaissance": 800,
+      "Credential Access": 404,
+      "Lateral Movement": 134,
+      "Defense Evasion": 112,
+      "Exfiltration": 71,
+      "Initial Access": 11
+    }
+  },
+  "val": {
+    "flows": 275671,
+    "traces": 600,
+    "hosts": 100,
+    "attack_flows": 2635,
+    "attack_episodes": 30,
+    "labels": {
+      "none": 273036,
+      "Command and Control": 1098,
+      "Reconnaissance": 643,
+      "Credential Access": 439,
+      "Lateral Movement": 206,
+      "Defense Evasion": 180,
+      "Exfiltration": 57,
+      "Initial Access": 12
+    }
+  }
+}

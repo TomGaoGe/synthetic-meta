@@ -1,0 +1,34 @@
+{
+  "gru": {
+    "config": "d32_dropout0.3",
+    "settings": {
+      "d": 32,
+      "dropout": 0.3,
+      "weight_decay": 0.01
+    }
+  },
+  "tcn": {
+    "config": "d32_dropout0.3",
+    "settings": {
+      "d": 32,
+      "dropout": 0.3,
+      "weight_decay": 0.01
+    }
+  },
+  "transformer": {
+    "config": "d64_dropout0.1",
+    "settings": {
+      "d": 64,
+      "dropout": 0.1,
+      "weight_decay": 0.01
+    }
+  },
+  "bag": {
+    "config": "d64_dropout0.1",
+    "settings": {
+      "d": 64,
+      "dropout": 0.1,
+      "weight_decay": 0.01
+    }
+  }
+}

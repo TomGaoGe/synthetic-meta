@@ -1,0 +1,190 @@
+{
+  "stan_v1": {
+    "source": "data/v1/traces_synth_stan",
+    "dropped_unknown_tactic_flows": 0,
+    "hosts": {
+      "train": [
+        "143.88.1.18",
+        "143.88.11.10",
+        "143.88.6.11"
+      ],
+      "val": [
+        "143.88.10.12",
+        "143.88.12.12"
+      ]
+    },
+    "train": {
+      "flows": 3953,
+      "traces": 3,
+      "hosts": 3,
+      "attack_flows": 3089,
+      "attack_episodes": 127,
+      "labels": {
+        "Credential Access": 2136,
+        "none": 864,
+        "Reconnaissance": 789,
+        "Defense Evasion": 115,
+        "Initial Access": 35,
+        "Exfiltration": 14
+      }
+    },
+    "val": {
+      "flows": 2601,
+      "traces": 2,
+      "hosts": 2,
+      "attack_flows": 2364,
+      "attack_episodes": 37,
+      "labels": {
+        "Reconnaissance": 1194,
+        "Credential Access": 1137,
+        "none": 237,
+        "Initial Access": 18,
+        "Defense Evasion": 15
+      }
+    }
+  },
+  "real_v2": {
+    "source": "data/v2/traces",
+    "dropped_unknown_tactic_flows": 3,
+    "hosts": {
+      "train": [
+        "143.88.1.18",
+        "143.88.11.10",
+        "143.88.5.14",
+        "143.88.6.11",
+        "143.88.7.11",
+        "143.88.8.12",
+        "143.88.9.12"
+      ],
+      "val": [
+        "143.88.10.12",
+        "143.88.12.12"
+      ]
+    },
+    "train": {
+      "flows": 292302,
+      "traces": 7,
+      "hosts": 7,
+      "attack_flows": 115321,
+      "attack_episodes": 405,
+      "labels": {
+        "none": 176981,
+        "Credential Access": 109376,
+        "Reconnaissance": 4521,
+        "Defense Evasion": 760,
+        "Initial Access": 641,
+        "Exfiltration": 23
+      }
+    },
+    "val": {
+      "flows": 2601,
+      "traces": 2,
+      "hosts": 2,
+      "attack_flows": 2067,
+      "attack_episodes": 37,
+      "labels": {
+        "Reconnaissance": 1059,
+        "Credential Access": 960,
+        "none": 534,
+        "Initial Access": 24,
+        "Defense Evasion": 24
+      }
+    }
+  },
+  "stan_v2": {
+    "source": "data/v2/traces_synth_stan",
+    "dropped_unknown_tactic_flows": 0,
+    "hosts": {
+      "train": [
+        "143.88.1.18",
+        "143.88.11.10",
+        "143.88.5.14",
+        "143.88.6.11",
+        "143.88.7.11",
+        "143.88.8.12",
+        "143.88.9.12"
+      ],
+      "val": [
+        "143.88.10.12",
+        "143.88.12.12"
+      ]
+    },
+    "train": {
+      "flows": 292305,
+      "traces": 7,
+      "hosts": 7,
+      "attack_flows": 112242,
+      "attack_episodes": 1331,
+      "labels": {
+        "none": 180063,
+        "Credential Access": 106737,
+        "Reconnaissance": 4293,
+        "Defense Evasion": 625,
+        "Initial Access": 573,
+        "Exfiltration": 14
+      }
+    },
+    "val": {
+      "flows": 2601,
+      "traces": 2,
+      "hosts": 2,
+      "attack_flows": 2364,
+      "attack_episodes": 37,
+      "labels": {
+        "Reconnaissance": 1194,
+        "Credential Access": 1137,
+        "none": 237,
+        "Initial Access": 18,
+        "Defense Evasion": 15
+      }
+    }
+  },
+  "netshare_v2": {
+    "source": "data/v2/traces_synth_netshare",
+    "dropped_unknown_tactic_flows": 0,
+    "hosts": {
+      "train": [
+        "143.88.1.18",
+        "143.88.11.10",
+        "143.88.5.14",
+        "143.88.6.11",
+        "143.88.7.11",
+        "143.88.8.12",
+        "143.88.9.12"
+      ],
+      "val": [
+        "143.88.10.12",
+        "143.88.12.12"
+      ]
+    },
+    "train": {
+      "flows": 283491,
+      "traces": 7,
+      "hosts": 7,
+      "attack_flows": 111220,
+      "attack_episodes": 332,
+      "labels": {
+        "none": 172271,
+        "Credential Access": 105497,
+        "Reconnaissance": 4272,
+        "Initial Access": 1009,
+        "Defense Evasion": 382,
+        "Exfiltration": 60
+      }
+    },
+    "val": {
+      "flows": 2399,
+      "traces": 2,
+      "hosts": 2,
+      "attack_flows": 1819,
+      "attack_episodes": 72,
+      "labels": {
+        "Reconnaissance": 966,
+        "Credential Access": 818,
+        "none": 580,
+        "Initial Access": 20,
+        "Defense Evasion": 15
+      }
+    }
+  }
+}

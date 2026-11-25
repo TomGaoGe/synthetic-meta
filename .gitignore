@@ -31,3 +31,8 @@ __pycache__/
 gan/data/*
 stan/data/*
 stan/build/*
+
+# detector/: downloaded and rebuilt data, local environment
+detector/.venv/
+detector/data/uwf_baseline
+detector/data/processed/*.parquet

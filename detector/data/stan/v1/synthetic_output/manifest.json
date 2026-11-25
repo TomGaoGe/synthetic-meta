@@ -1,0 +1,156 @@
+{
+  "source_manifest": "stan/build/traces/manifest.json",
+  "dataset": "uwf_zeek",
+  "schema": "canonical flow frame (see stanlab.encoding.CANONICAL_COLUMNS); label is the MITRE tactic, or 'none' for benign",
+  "generation": "count-matched to the real trace (--rows = real flow count), start_ts aligned to the real trace",
+  "caveat": "One model per anchor; STAN models a single host. Synthetic traces inherit the real ones' constructed interleaving, and the same port_only_accuracy caveat applies.",
+  "traces": [
+    {
+      "anchor_ip": "143.88.11.10",
+      "file": "143.88.11.10.parquet",
+      "run": "trace-143.88.11.10",
+      "flows": 572,
+      "benign_flows": 204,
+      "attack_flows": 368,
+      "benign_pct": 35.7,
+      "tactics": {
+        "Reconnaissance": 323,
+        "Defense Evasion": 45
+      },
+      "span_hours": 115.09,
+      "port_only_accuracy": 0.9336,
+      "epochs": 200,
+      "real": {
+        "flows": 572,
+        "benign_pct": 49.7,
+        "span_hours": 132.25,
+        "port_only_accuracy": 0.9703
+      },
+      "seconds": 217.5
+    },
+    {
+      "anchor_ip": "143.88.10.12",
+      "file": "143.88.10.12.parquet",
+      "run": "trace-143.88.10.12",
+      "flows": 1138,
+      "benign_flows": 173,
+      "attack_flows": 965,
+      "benign_pct": 15.2,
+      "tactics": {
+        "Reconnaissance": 965
+      },
+      "span_hours": 62.19,
+      "port_only_accuracy": 0.9332,
+      "epochs": 200,
+      "real": {
+        "flows": 1138,
+        "benign_pct": 23.8,
+        "span_hours": 133.17,
+        "port_only_accuracy": 0.9323
+      },
+      "seconds": 473.8
+    },
+    {
+      "anchor_ip": "143.88.6.11",
+      "file": "143.88.6.11.parquet",
+      "run": "trace-143.88.6.11",
+      "flows": 1612,
+      "benign_flows": 549,
+      "attack_flows": 1063,
+      "benign_pct": 34.1,
+      "tactics": {
+        "Credential Access": 844,
+        "Reconnaissance": 173,
+        "Defense Evasion": 31,
+        "Initial Access": 15
+      },
+      "span_hours": 153.16,
+      "port_only_accuracy": 0.9522,
+      "epochs": 200,
+      "real": {
+        "flows": 1612,
+        "benign_pct": 19.9,
+        "span_hours": 132.48,
+        "port_only_accuracy": 0.9758
+      },
+      "seconds": 803.5
+    },
+    {
+      "anchor_ip": "143.88.12.12",
+      "file": "143.88.12.12.parquet",
+      "run": "trace-143.88.12.12",
+      "flows": 1463,
+      "benign_flows": 64,
+      "attack_flows": 1399,
+      "benign_pct": 4.4,
+      "tactics": {
+        "Credential Access": 1137,
+        "Reconnaissance": 229,
+        "Initial Access": 18,
+        "Defense Evasion": 15
+      },
+      "span_hours": 48.75,
+      "port_only_accuracy": 0.9822,
+      "epochs": 200,
+      "real": {
+        "flows": 1463,
+        "benign_pct": 18.0,
+        "span_hours": 133.73,
+        "port_only_accuracy": 0.9727
+      },
+      "seconds": 704.1
+    },
+    {
+      "anchor_ip": "143.88.9.12",
+      "file": "143.88.9.12.parquet",
+      "run": "trace-143.88.9.12",
+      "flows": 1540,
+      "benign_flows": 8,
+      "attack_flows": 1532,
+      "benign_pct": 0.5,
+      "tactics": {
+        "Credential Access": 1528,
+        "Reconnaissance": 2,
+        "Defense Evasion": 1,
+        "Initial Access": 1
+      },
+      "span_hours": 2.3,
+      "port_only_accuracy": 0.9961,
+      "epochs": 200,
+      "real": {
+        "flows": 1540,
+        "benign_pct": 16.6,
+        "span_hours": 134.51,
+        "port_only_accuracy": 0.9896
+      },
+      "seconds": 759.3
+    },
+    {
+      "anchor_ip": "143.88.1.18",
+      "file": "143.88.1.18.parquet",
+      "run": "trace-143.88.1.18",
+      "flows": 1769,
+      "benign_flows": 111,
+      "attack_flows": 1658,
+      "benign_pct": 6.3,
+      "tactics": {
+        "Credential Access": 1292,
+        "Reconnaissance": 293,
+        "Defense Evasion": 39,
+        "Initial Access": 20,
+        "Exfiltration": 14
+      },
+      "span_hours": 98.77,
+      "port_only_accuracy": 0.9785,
+      "epochs": 200,
+      "real": {
+        "flows": 1769,
+        "benign_pct": 14.9,
+        "span_hours": 132.76,
+        "port_only_accuracy": 0.9757
+      },
+      "seconds": 864.4
+    }
+  ],
+  "failed": []
+}

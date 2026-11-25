@@ -1,0 +1,102 @@
+{
+  "window": 32,
+  "feature_groups": {
+    "flow": [
+      "log_duration",
+      "log_bytes",
+      "log_pkts",
+      "log_bytes_per_pkt",
+      "proto_tcp",
+      "proto_udp",
+      "proto_other"
+    ],
+    "port": [
+      "dport_wellknown",
+      "dport_registered",
+      "dport_dynamic",
+      "dport_21",
+      "dport_22",
+      "dport_23",
+      "dport_25",
+      "dport_53",
+      "dport_80",
+      "dport_88",
+      "dport_123",
+      "dport_135",
+      "dport_137",
+      "dport_139",
+      "dport_389",
+      "dport_443",
+      "dport_445",
+      "dport_3389",
+      "dport_5985",
+      "sport_wellknown",
+      "sport_registered",
+      "sport_dynamic"
+    ],
+    "context": [
+      "host_is_src",
+      "dst_same_net",
+      "log_dt_prev",
+      "win_log_rate",
+      "win_uniq_dst",
+      "win_uniq_dport",
+      "win_dst_seen",
+      "win_dport_seen",
+      "win_same_dport_frac"
+    ]
+  },
+  "stan_hosts": [
+    "143.88.1.18",
+    "143.88.10.12",
+    "143.88.11.10",
+    "143.88.12.12",
+    "143.88.6.11",
+    "143.88.9.12"
+  ],
+  "uwf_lablike": {
+    "test": {
+      "flows": 1023518,
+      "traces": 85,
+      "hosts": 49,
+      "attack_flows": 31522,
+      "attack_episodes": 226,
+      "labels": {
+        "none": 991996,
+        "Credential Access": 29196,
+        "Reconnaissance": 1864,
+        "Defense Evasion": 264,
+        "Initial Access": 198
+      }
+    },
+    "train": {
+      "flows": 761456,
+      "traces": 50,
+      "hosts": 34,
+      "attack_flows": 11860,
+      "attack_episodes": 335,
+      "labels": {
+        "none": 749596,
+        "Credential Access": 8424,
+        "Reconnaissance": 2775,
+        "Defense Evasion": 499,
+        "Initial Access": 132,
+        "Exfiltration": 30
+      }
+    },
+    "val": {
+      "flows": 266664,
+      "traces": 20,
+      "hosts": 12,
+      "attack_flows": 7209,
+      "attack_episodes": 125,
+      "labels": {
+        "none": 259455,
+        "Reconnaissance": 4181,
+        "Credential Access": 2884,
+        "Defense Evasion": 78,
+        "Initial Access": 66
+      }
+    }
+  }
+}
