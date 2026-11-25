@@ -27,6 +27,7 @@ only training mix that detects attacks well on both test networks (section 8):
 
 Mean over 3 seeds, alarm threshold at 0.1% false positives on each network's own normal traffic. The
 saved file is the seed with the best validation score; its own scores are in `results/final/final_model.md`.
+Both are produced by `make final`, which needs the lab runs in `../x86/build/final/` (section 10).
 Load it with:
 
 ```python

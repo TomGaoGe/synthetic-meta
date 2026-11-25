@@ -245,6 +245,16 @@ make rebuild        # destroy + up
 | `client/client_demo.py` | HTTP client script (deployed to client VM) |
 | `server/app.py` | HTTP server (deployed to server VM) |
 | `zeek/policy/json-logs.zeek` | Zeek policy — JSON logs, load HTTP + DNS |
+| `config/episodes/*.yaml` | Episode definitions; `world-*.yaml` are the six attack scenarios of the final dataset |
+| `config/scenarios/tunneling.yaml` | The original single-scenario (tunneling) definition |
+| `activities/benign/` | Benign traffic: GHOSTS web browsing, DNS resolver, content and target services |
+| `activities/malicious/` | Attack tooling run on the VMs (C2 endpoint, intermittent tunnel) |
+| `activities/episode/host_agent.sh` | Drives one simulated host inside its network namespace |
+| `labeling/` | Joins Zeek `conn.log` with the episode plan / ground truth to label every flow |
+| `aws/ec2_lab.sh` | Launches the lab on a bare-metal EC2 host from your laptop |
+| `ml/` | Early per-flow / per-host sanity baseline over the episodes (the full detectors are in `../detector/`) |
+| `docs/` | Realism roadmap and HTML write-ups of the lab design and metal runs |
+| `requirements.txt` | Python deps for the host-side scripts (`bootstrap.sh` installs them via apt) |
 
 ### Scripts
 
