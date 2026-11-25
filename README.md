@@ -27,7 +27,7 @@ Carnegie Mellon University, Master of Computational Data Science capstone.
 
 All five share one **flow format**: `ts, src_ip, dst_ip, src_port, dst_port, proto, duration, bytes,
 pkts, label`, with `label` a MITRE ATT&CK tactic or `none`. Each folder is self-contained with its own
-`Makefile` and README.
+README and a `Makefile` (`gan/` is just a download script and a data dictionary).
 
 ```
 x86/  lab runs ───────────────────────────────┐
@@ -53,7 +53,7 @@ Transformer, alarm threshold at 0.1% false positives, mean over 3 seeds (`detect
 - **STAN** synthetic data trains a detector almost as good as real data on the network it came from.
 - **NetShare** gets single connections right but loses the timing between them, so its detectors fail.
 - **No single source works on both networks.** Combining synthetic and lab data gives the only detector
-  that does: the final model, saved as `detector/models/final_transformer.pt`.
+  that does: the final model, saved as `detector/models/final_transformer.pt` by `make final` (step 3 below).
 
 Full write-up, including the fidelity study and how overfitting was handled: `detector/README.md`.
 
