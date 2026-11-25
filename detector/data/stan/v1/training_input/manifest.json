@@ -1,6 +1,6 @@
 {
   "dataset": "uwf_zeek",
-  "data_root": "/Users/jasontu/Desktop/capstone/synthetic-meta/stan/data",
+  "data_root": "stan/data",
   "selection": {
     "release": "UWF-ZeekData24"
   },

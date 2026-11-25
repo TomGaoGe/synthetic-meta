@@ -1,12 +1,12 @@
 {
-  "source_manifest": "/Users/jasontu/Desktop/capstone/synthetic-meta/netshare/../stan/build/traces/manifest.json",
+  "source_manifest": "netshare/../stan/build/traces/manifest.json",
   "generator": "NetShare (DoppelGANger), key=(dst_ip, label, window); src_ip is the anchor",
   "caveat": "Flow count is not matched to the real trace; see 'flows' vs 'real.flows'. Series (windows) are generated independently of each other.",
   "traces": [
     {
       "anchor_ip": "143.88.5.14",
       "file": "143.88.5.14.parquet",
-      "source": "/Users/jasontu/Desktop/capstone/synthetic-meta/netshare/build/inputs/143.88.5.14/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "source": "netshare/build/inputs/143.88.5.14/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
       "flows": 60547,
       "benign_flows": 42292,
       "attack_flows": 18255,
@@ -35,7 +35,7 @@
     {
       "anchor_ip": "143.88.8.12",
       "file": "143.88.8.12.parquet",
-      "source": "/Users/jasontu/Desktop/capstone/synthetic-meta/netshare/build/inputs/143.88.8.12/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "source": "netshare/build/inputs/143.88.8.12/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
       "flows": 67563,
       "benign_flows": 43726,
       "attack_flows": 23837,
@@ -64,7 +64,7 @@
     {
       "anchor_ip": "143.88.9.12",
       "file": "143.88.9.12.parquet",
-      "source": "/Users/jasontu/Desktop/capstone/synthetic-meta/netshare/build/inputs/143.88.9.12/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "source": "netshare/build/inputs/143.88.9.12/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
       "flows": 66259,
       "benign_flows": 42186,
       "attack_flows": 24073,
@@ -92,7 +92,7 @@
     {
       "anchor_ip": "143.88.11.10",
       "file": "143.88.11.10.parquet",
-      "source": "/Users/jasontu/Desktop/capstone/synthetic-meta/netshare/build/inputs/143.88.11.10/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "source": "netshare/build/inputs/143.88.11.10/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
       "flows": 1202,
       "benign_flows": 673,
       "attack_flows": 529,
@@ -119,7 +119,7 @@
     {
       "anchor_ip": "143.88.7.11",
       "file": "143.88.7.11.parquet",
-      "source": "/Users/jasontu/Desktop/capstone/synthetic-meta/netshare/build/inputs/143.88.7.11/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "source": "netshare/build/inputs/143.88.7.11/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
       "flows": 84834,
       "benign_flows": 42851,
       "attack_flows": 41983,
@@ -148,7 +148,7 @@
     {
       "anchor_ip": "143.88.10.12",
       "file": "143.88.10.12.parquet",
-      "source": "/Users/jasontu/Desktop/capstone/synthetic-meta/netshare/build/inputs/143.88.10.12/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "source": "netshare/build/inputs/143.88.10.12/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
       "flows": 1086,
       "benign_flows": 255,
       "attack_flows": 831,
@@ -174,7 +174,7 @@
     {
       "anchor_ip": "143.88.6.11",
       "file": "143.88.6.11.parquet",
-      "source": "/Users/jasontu/Desktop/capstone/synthetic-meta/netshare/build/inputs/143.88.6.11/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "source": "netshare/build/inputs/143.88.6.11/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
       "flows": 1434,
       "benign_flows": 301,
       "attack_flows": 1133,
@@ -202,7 +202,7 @@
     {
       "anchor_ip": "143.88.12.12",
       "file": "143.88.12.12.parquet",
-      "source": "/Users/jasontu/Desktop/capstone/synthetic-meta/netshare/build/inputs/143.88.12.12/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "source": "netshare/build/inputs/143.88.12.12/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
       "flows": 1313,
       "benign_flows": 325,
       "attack_flows": 988,
@@ -231,7 +231,7 @@
     {
       "anchor_ip": "143.88.1.18",
       "file": "143.88.1.18.parquet",
-      "source": "/Users/jasontu/Desktop/capstone/synthetic-meta/netshare/build/inputs/143.88.1.18/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
+      "source": "netshare/build/inputs/143.88.1.18/work/post_processed_data/syn_df,dp_noise_multiplier-None,truncate-per_chunk,id-1.csv",
       "flows": 1652,
       "benign_flows": 242,
       "attack_flows": 1410,
