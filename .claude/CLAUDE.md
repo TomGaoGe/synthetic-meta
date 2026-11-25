@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Capstone research on synthetic network traffic. Four independent top-level directories:
+Capstone research on synthetic network traffic. Five independent top-level directories:
 
 | Dir | Purpose |
 |---|---|
@@ -12,6 +12,7 @@ Capstone research on synthetic network traffic. Four independent top-level direc
 | `gan/` | UWF Zeek dataset landing zone: `get_data.sh` + a schema data dictionary in its README |
 | `stan/` | STAN synthesizer pipeline (preprocess → train → generate) — the **data-synthesizing** side |
 | `netshare/` | NetShare GAN baseline: twins of STAN's per-anchor traces, for comparison |
+| `detector/` | Sequence-model detectors trained on real / synthetic / lab traffic, all evaluations, the final model (`models/final_transformer.pt`) — see `detector/README.md` |
 
 Each is self-contained with its own `Makefile`; there is no root Makefile.
 

@@ -1,0 +1,340 @@
+{
+  "source_manifest": "/Users/jasontu/Desktop/capstone/synthetic-meta/stan/build/traces/manifest.json",
+  "dataset": "uwf_zeek",
+  "schema": "canonical flow frame (see stanlab.encoding.CANONICAL_COLUMNS); label is the MITRE tactic, or 'none' for benign",
+  "generation": "count-matched to the real trace (--rows = real flow count), start_ts aligned to the real trace",
+  "caveat": "One model per anchor; STAN models a single host. Synthetic traces inherit the real ones' constructed interleaving, and the same port_only_accuracy caveat applies.",
+  "traces": [
+    {
+      "anchor_ip": "143.88.5.14",
+      "file": "143.88.5.14.parquet",
+      "run": "trace-143.88.5.14",
+      "flows": 63208,
+      "benign_flows": 42224,
+      "attack_flows": 20984,
+      "benign_pct": 66.8,
+      "tactics": {
+        "Credential Access": 20267,
+        "Reconnaissance": 497,
+        "Initial Access": 142,
+        "Defense Evasion": 78
+      },
+      "span_hours": 341.99,
+      "port_only_accuracy": 0.997,
+      "epochs": 6,
+      "row_budget": 350000,
+      "memory": false,
+      "real": {
+        "attack_week": "2024-02-25 - 2024-03-03",
+        "flows": 63208,
+        "benign_pct": 69.5,
+        "span_hours": 363.32,
+        "port_only_accuracy": 1.0
+      },
+      "seconds": 1276.0
+    },
+    {
+      "anchor_ip": "143.88.8.12",
+      "file": "143.88.8.12.parquet",
+      "run": "trace-143.88.8.12",
+      "flows": 68314,
+      "benign_flows": 34917,
+      "attack_flows": 33397,
+      "benign_pct": 51.1,
+      "tactics": {
+        "Credential Access": 31975,
+        "Reconnaissance": 1154,
+        "Defense Evasion": 137,
+        "Initial Access": 131
+      },
+      "span_hours": 435.48,
+      "port_only_accuracy": 0.9969,
+      "epochs": 5,
+      "row_budget": 350000,
+      "memory": false,
+      "real": {
+        "attack_week": "2024-03-17 - 2024-03-24",
+        "flows": 68314,
+        "benign_pct": 64.4,
+        "span_hours": 335.99,
+        "port_only_accuracy": 1.0
+      },
+      "seconds": 1184.0
+    },
+    {
+      "anchor_ip": "143.88.9.12",
+      "file": "143.88.9.12.parquet",
+      "run": "trace-143.88.9.12",
+      "flows": 68763,
+      "benign_flows": 24894,
+      "attack_flows": 43869,
+      "benign_pct": 36.2,
+      "tactics": {
+        "Credential Access": 43320,
+        "Reconnaissance": 378,
+        "Initial Access": 88,
+        "Defense Evasion": 83
+      },
+      "span_hours": 270.21,
+      "port_only_accuracy": 0.9974,
+      "epochs": 5,
+      "row_budget": 350000,
+      "memory": false,
+      "real": {
+        "attack_week": "2024-03-17 - 2024-03-24",
+        "flows": 68763,
+        "benign_pct": 63.9,
+        "span_hours": 335.96,
+        "port_only_accuracy": 1.0
+      },
+      "seconds": 1328.0
+    },
+    {
+      "anchor_ip": "143.88.11.10",
+      "file": "143.88.11.10.parquet",
+      "run": "trace-143.88.11.10",
+      "flows": 1197,
+      "benign_flows": 570,
+      "attack_flows": 627,
+      "benign_pct": 47.6,
+      "tactics": {
+        "Reconnaissance": 539,
+        "Defense Evasion": 88
+      },
+      "span_hours": 323.47,
+      "port_only_accuracy": 0.9415,
+      "epochs": 200,
+      "row_budget": 350000,
+      "memory": false,
+      "real": {
+        "attack_week": "2024-02-25 - 2024-03-03",
+        "flows": 1197,
+        "benign_pct": 53.9,
+        "span_hours": 334.27,
+        "port_only_accuracy": 0.9265
+      },
+      "seconds": 584.6
+    },
+    {
+      "anchor_ip": "143.88.7.11",
+      "file": "143.88.7.11.parquet",
+      "run": "trace-143.88.7.11",
+      "flows": 87442,
+      "benign_flows": 76779,
+      "attack_flows": 10663,
+      "benign_pct": 87.8,
+      "tactics": {
+        "Credential Access": 9173,
+        "Reconnaissance": 1154,
+        "Initial Access": 170,
+        "Defense Evasion": 166
+      },
+      "span_hours": 628.05,
+      "port_only_accuracy": 0.9972,
+      "epochs": 4,
+      "row_budget": 350000,
+      "memory": false,
+      "real": {
+        "attack_week": "2024-03-17 - 2024-03-24",
+        "flows": 87442,
+        "benign_pct": 50.1,
+        "span_hours": 335.95,
+        "port_only_accuracy": 1.0
+      },
+      "seconds": 1233.5
+    },
+    {
+      "anchor_ip": "143.88.10.12",
+      "file": "143.88.10.12.parquet",
+      "run": "trace-143.88.10.12",
+      "flows": 1138,
+      "benign_flows": 173,
+      "attack_flows": 965,
+      "benign_pct": 15.2,
+      "tactics": {
+        "Reconnaissance": 965
+      },
+      "span_hours": 62.19,
+      "port_only_accuracy": 0.9332,
+      "epochs": 200,
+      "real": {
+        "flows": 1138,
+        "benign_pct": 23.8,
+        "span_hours": 133.17,
+        "port_only_accuracy": 0.9323
+      },
+      "seconds": 1393.0
+    },
+    {
+      "anchor_ip": "143.88.6.11",
+      "file": "143.88.6.11.parquet",
+      "run": "trace-143.88.6.11",
+      "flows": 1612,
+      "benign_flows": 549,
+      "attack_flows": 1063,
+      "benign_pct": 34.1,
+      "tactics": {
+        "Credential Access": 844,
+        "Reconnaissance": 173,
+        "Defense Evasion": 31,
+        "Initial Access": 15
+      },
+      "span_hours": 153.16,
+      "port_only_accuracy": 0.9522,
+      "epochs": 200,
+      "real": {
+        "flows": 1612,
+        "benign_pct": 19.9,
+        "span_hours": 132.48,
+        "port_only_accuracy": 0.9758
+      },
+      "seconds": 5200.1
+    },
+    {
+      "anchor_ip": "143.88.12.12",
+      "file": "143.88.12.12.parquet",
+      "run": "trace-143.88.12.12",
+      "flows": 1463,
+      "benign_flows": 64,
+      "attack_flows": 1399,
+      "benign_pct": 4.4,
+      "tactics": {
+        "Credential Access": 1137,
+        "Reconnaissance": 229,
+        "Initial Access": 18,
+        "Defense Evasion": 15
+      },
+      "span_hours": 48.75,
+      "port_only_accuracy": 0.9822,
+      "epochs": 200,
+      "real": {
+        "flows": 1463,
+        "benign_pct": 18.0,
+        "span_hours": 133.73,
+        "port_only_accuracy": 0.9727
+      },
+      "seconds": 5581.3
+    },
+    {
+      "anchor_ip": "143.88.1.18",
+      "file": "143.88.1.18.parquet",
+      "run": "trace-143.88.1.18",
+      "flows": 1769,
+      "benign_flows": 130,
+      "attack_flows": 1639,
+      "benign_pct": 7.3,
+      "tactics": {
+        "Credential Access": 1158,
+        "Reconnaissance": 398,
+        "Defense Evasion": 42,
+        "Initial Access": 27,
+        "Exfiltration": 14
+      },
+      "span_hours": 118.74,
+      "port_only_accuracy": 0.9785,
+      "epochs": 198,
+      "real": {
+        "flows": 1769,
+        "benign_pct": 14.9,
+        "span_hours": 132.76,
+        "port_only_accuracy": 0.9757
+      },
+      "seconds": 4237.8
+    }
+  ],
+  "failed": [],
+  "dropped": [
+    {
+      "anchor_ip": "143.88.10.10",
+      "file": "143.88.10.10.parquet",
+      "run": "trace-143.88.10.10",
+      "flows": 44582,
+      "benign_flows": 44579,
+      "attack_flows": 3,
+      "benign_pct": 100.0,
+      "tactics": {
+        "Reconnaissance": 3
+      },
+      "span_hours": 500.57,
+      "port_only_accuracy": 0.9999,
+      "epochs": 8,
+      "real": {
+        "flows": 44582,
+        "benign_pct": 99.6,
+        "span_hours": 952.28,
+        "port_only_accuracy": 0.9964
+      },
+      "seconds": 1054.9,
+      "reason": "anchor not in the real manifest"
+    },
+    {
+      "anchor_ip": "143.88.5.11",
+      "file": "143.88.5.11.parquet",
+      "run": "trace-143.88.5.11",
+      "flows": 45300,
+      "benign_flows": 45273,
+      "attack_flows": 27,
+      "benign_pct": 99.9,
+      "tactics": {
+        "Reconnaissance": 27
+      },
+      "span_hours": 345.64,
+      "port_only_accuracy": 0.9994,
+      "epochs": 8,
+      "real": {
+        "flows": 45300,
+        "benign_pct": 98.6,
+        "span_hours": 952.78,
+        "port_only_accuracy": 0.9947
+      },
+      "seconds": 1076.0,
+      "reason": "anchor not in the real manifest"
+    },
+    {
+      "anchor_ip": "143.88.11.11",
+      "file": "143.88.11.11.parquet",
+      "run": "trace-143.88.11.11",
+      "flows": 66335,
+      "benign_flows": 66327,
+      "attack_flows": 8,
+      "benign_pct": 100.0,
+      "tactics": {
+        "Defense Evasion": 8
+      },
+      "span_hours": 517.5,
+      "port_only_accuracy": 0.9999,
+      "epochs": 5,
+      "real": {
+        "flows": 66335,
+        "benign_pct": 87.5,
+        "span_hours": 952.99,
+        "port_only_accuracy": 0.9998
+      },
+      "seconds": 1258.7,
+      "reason": "anchor not in the real manifest"
+    },
+    {
+      "anchor_ip": "143.88.3.12",
+      "file": "143.88.3.12.parquet",
+      "run": "trace-143.88.3.12",
+      "flows": 111578,
+      "benign_flows": 47,
+      "attack_flows": 111531,
+      "benign_pct": 0.0,
+      "tactics": {
+        "Reconnaissance": 111531
+      },
+      "span_hours": 14.18,
+      "port_only_accuracy": 0.9996,
+      "epochs": 3,
+      "real": {
+        "flows": 111578,
+        "benign_pct": 39.4,
+        "span_hours": 952.19,
+        "port_only_accuracy": 0.9999
+      },
+      "seconds": 6570.7,
+      "reason": "anchor not in the real manifest"
+    }
+  ]
+}

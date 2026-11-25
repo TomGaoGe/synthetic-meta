@@ -1,0 +1,458 @@
+{
+  "dataset": "uwf_zeek",
+  "data_root": "/Users/jasontu/Desktop/capstone/synthetic-meta/stan/data",
+  "selection": {
+    "release": [
+      "UWF-ZeekData24",
+      "UWF-ZeekDataFall24-2"
+    ]
+  },
+  "releases": [
+    "UWF-ZeekData24",
+    "UWF-ZeekDataFall24-2"
+  ],
+  "week_attack_share": {
+    "2024-02-25 - 2024-03-03": 1.0,
+    "2024-03-03 - 2024-03-10": 1.0,
+    "2024-03-10 - 2024-03-17": 1.0,
+    "2024-03-17 - 2024-03-24": 1.0,
+    "2024-03-24 - 2024-03-31": 1.0,
+    "2024-09-15 - 2024-09-22": 1.0,
+    "2024-09-22 - 2024-09-29": 1.0,
+    "2024-10-27 - 2024-11-03": 0.0,
+    "2024-11-03 - 2024-11-10": 0.0,
+    "2024-11-10 - 2024-11-17": 1.0,
+    "2024-11-17 - 2024-11-24": 1.0,
+    "2024-11-24 - 2024-12-01": 6e-06,
+    "2024-12-01 - 2024-12-08": 0.0,
+    "2024-12-08 - 2024-12-15": 0.0
+  },
+  "anchor_mode": "source",
+  "snap": "day",
+  "min_bursts": 20,
+  "burst_gap_seconds": 600.0,
+  "benign_weeks": [
+    "2024-10-27 - 2024-11-03",
+    "2024-11-03 - 2024-11-10",
+    "2024-11-24 - 2024-12-01",
+    "2024-12-01 - 2024-12-08",
+    "2024-12-08 - 2024-12-15"
+  ],
+  "attack_weeks": [
+    "2024-02-25 - 2024-03-03",
+    "2024-03-03 - 2024-03-10",
+    "2024-03-10 - 2024-03-17",
+    "2024-03-17 - 2024-03-24",
+    "2024-03-24 - 2024-03-31",
+    "2024-09-15 - 2024-09-22",
+    "2024-09-22 - 2024-09-29",
+    "2024-11-10 - 2024-11-17",
+    "2024-11-17 - 2024-11-24"
+  ],
+  "schema": "canonical flow frame (see stanlab.encoding.CANONICAL_COLUMNS); label is the MITRE tactic, or 'none' for benign",
+  "caveat": "The attack half is timestamp-shifted onto the benign timeline. No host was recorded doing both at once; the interleaving is constructed. Weeks are classed by majority label; the few off-class rows in a week are kept as recorded. port_only_accuracy is what a dst_port lookup table scores per flow -- treat it as the baseline any classifier must beat.",
+  "traces": [
+    {
+      "anchor_ip": "143.88.5.14",
+      "attack_week": "2024-02-25 - 2024-03-03",
+      "benign_weeks": [
+        "2024-11-24 - 2024-12-01",
+        "2024-12-01 - 2024-12-08",
+        "2024-12-08 - 2024-12-15"
+      ],
+      "attack_flows": 19265,
+      "benign_flows": 43943,
+      "total_flows": 63208,
+      "benign_pct": 69.5,
+      "attack_bursts": 217,
+      "file": "143.88.5.14.parquet",
+      "flows": 63208,
+      "tactics": {
+        "Credential Access": 18527,
+        "Reconnaissance": 552,
+        "Defense Evasion": 92,
+        "Initial Access": 91,
+        "Command and Control": 3
+      },
+      "ts_min": 1732480798.720906,
+      "ts_max": 1733788741.935493,
+      "span_hours": 363.32,
+      "port_only_accuracy": 1.0,
+      "overlay": {
+        "shift_seconds": 23932800.0,
+        "shift_days": 277.0,
+        "snap": "day",
+        "hour_of_day_preserved": true,
+        "secondary_inside_primary_window": true,
+        "primary_rows": 43946,
+        "secondary_rows": 19262,
+        "primary_span": [
+          1732480798.720906,
+          1733788741.935493
+        ],
+        "secondary_span_after_shift": [
+          1733026424.620896,
+          1733356799.989889
+        ]
+      }
+    },
+    {
+      "anchor_ip": "143.88.8.12",
+      "attack_week": "2024-03-17 - 2024-03-24",
+      "benign_weeks": [
+        "2024-11-24 - 2024-12-01",
+        "2024-12-01 - 2024-12-08",
+        "2024-12-08 - 2024-12-15"
+      ],
+      "attack_flows": 24315,
+      "benign_flows": 43999,
+      "total_flows": 68314,
+      "benign_pct": 64.4,
+      "attack_bursts": 390,
+      "file": "143.88.8.12.parquet",
+      "flows": 68314,
+      "tactics": {
+        "Credential Access": 22968,
+        "Reconnaissance": 1009,
+        "Initial Access": 169,
+        "Defense Evasion": 169
+      },
+      "ts_min": 1732579200.335045,
+      "ts_max": 1733788770.103631,
+      "span_hours": 335.99,
+      "port_only_accuracy": 1.0,
+      "overlay": {
+        "shift_seconds": 22291200.0,
+        "shift_days": 258.0,
+        "snap": "day",
+        "hour_of_day_preserved": true,
+        "secondary_inside_primary_window": true,
+        "primary_rows": 43999,
+        "secondary_rows": 24315,
+        "primary_span": [
+          1732579200.335045,
+          1733788770.103631
+        ],
+        "secondary_span_after_shift": [
+          1732925934.636421,
+          1733527290.287607
+        ]
+      }
+    },
+    {
+      "anchor_ip": "143.88.9.12",
+      "attack_week": "2024-03-17 - 2024-03-24",
+      "benign_weeks": [
+        "2024-11-24 - 2024-12-01",
+        "2024-12-01 - 2024-12-08",
+        "2024-12-08 - 2024-12-15"
+      ],
+      "attack_flows": 24802,
+      "benign_flows": 43961,
+      "total_flows": 68763,
+      "benign_pct": 63.9,
+      "attack_bursts": 385,
+      "file": "143.88.9.12.parquet",
+      "flows": 68763,
+      "tactics": {
+        "Credential Access": 23460,
+        "Reconnaissance": 1009,
+        "Defense Evasion": 168,
+        "Initial Access": 165
+      },
+      "ts_min": 1732579308.328469,
+      "ts_max": 1733788767.599349,
+      "span_hours": 335.96,
+      "port_only_accuracy": 1.0,
+      "overlay": {
+        "shift_seconds": 22291200.0,
+        "shift_days": 258.0,
+        "snap": "day",
+        "hour_of_day_preserved": true,
+        "secondary_inside_primary_window": true,
+        "primary_rows": 43961,
+        "secondary_rows": 24802,
+        "primary_span": [
+          1732579308.328469,
+          1733788767.599349
+        ],
+        "secondary_span_after_shift": [
+          1732925417.43208,
+          1733529064.843054
+        ]
+      }
+    },
+    {
+      "anchor_ip": "143.88.11.10",
+      "attack_week": "2024-02-25 - 2024-03-03",
+      "benign_weeks": [
+        "2024-11-24 - 2024-12-01",
+        "2024-12-01 - 2024-12-08",
+        "2024-12-08 - 2024-12-15"
+      ],
+      "attack_flows": 552,
+      "benign_flows": 645,
+      "total_flows": 1197,
+      "benign_pct": 53.9,
+      "attack_bursts": 152,
+      "file": "143.88.11.10.parquet",
+      "flows": 1197,
+      "tactics": {
+        "Reconnaissance": 460,
+        "Defense Evasion": 92
+      },
+      "ts_min": 1732580216.034298,
+      "ts_max": 1733783579.000316,
+      "span_hours": 334.27,
+      "port_only_accuracy": 0.9265,
+      "overlay": {
+        "shift_seconds": 23932800.0,
+        "shift_days": 277.0,
+        "snap": "day",
+        "hour_of_day_preserved": true,
+        "secondary_inside_primary_window": true,
+        "primary_rows": 645,
+        "secondary_rows": 552,
+        "primary_span": [
+          1732580216.034298,
+          1733783579.000316
+        ],
+        "secondary_span_after_shift": [
+          1733027187.161054,
+          1733354954.014161
+        ]
+      }
+    },
+    {
+      "anchor_ip": "143.88.7.11",
+      "attack_week": "2024-03-17 - 2024-03-24",
+      "benign_weeks": [
+        "2024-11-24 - 2024-12-01",
+        "2024-12-01 - 2024-12-08",
+        "2024-12-08 - 2024-12-15"
+      ],
+      "attack_flows": 43594,
+      "benign_flows": 43848,
+      "total_flows": 87442,
+      "benign_pct": 50.1,
+      "attack_bursts": 394,
+      "file": "143.88.7.11.parquet",
+      "flows": 87442,
+      "tactics": {
+        "Credential Access": 42250,
+        "Reconnaissance": 1008,
+        "Initial Access": 168,
+        "Defense Evasion": 168
+      },
+      "ts_min": 1732579270.300933,
+      "ts_max": 1733788673.334225,
+      "span_hours": 335.95,
+      "port_only_accuracy": 1.0,
+      "overlay": {
+        "shift_seconds": 22204800.0,
+        "shift_days": 257.0,
+        "snap": "day",
+        "hour_of_day_preserved": true,
+        "secondary_inside_primary_window": true,
+        "primary_rows": 43848,
+        "secondary_rows": 43594,
+        "primary_span": [
+          1732579270.300933,
+          1733788673.334225
+        ],
+        "secondary_span_after_shift": [
+          1732838751.193741,
+          1733443178.701747
+        ]
+      }
+    },
+    {
+      "anchor_ip": "143.88.10.12",
+      "attack_week": "2024-03-03 - 2024-03-10",
+      "benign_weeks": [
+        "2024-10-27 - 2024-11-03",
+        "2024-11-03 - 2024-11-10"
+      ],
+      "attack_flows": 867,
+      "benign_flows": 271,
+      "total_flows": 1138,
+      "benign_pct": 23.8,
+      "attack_bursts": 23,
+      "file": "143.88.10.12.parquet",
+      "flows": 1138,
+      "tactics": {
+        "Reconnaissance": 867
+      },
+      "ts_min": 1730364146.350733,
+      "ts_max": 1730843560.819265,
+      "span_hours": 133.17,
+      "port_only_accuracy": 0.9323,
+      "overlay": {
+        "shift_seconds": 21168000.0,
+        "shift_days": 245.0,
+        "snap": "day",
+        "hour_of_day_preserved": true,
+        "secondary_inside_primary_window": true,
+        "primary_rows": 271,
+        "secondary_rows": 867,
+        "primary_span": [
+          1730364146.350733,
+          1730843560.819265
+        ],
+        "secondary_span_after_shift": [
+          1730595577.051131,
+          1730676753.675073
+        ]
+      }
+    },
+    {
+      "anchor_ip": "143.88.6.11",
+      "attack_week": "2024-03-03 - 2024-03-10",
+      "benign_weeks": [
+        "2024-10-27 - 2024-11-03",
+        "2024-11-03 - 2024-11-10"
+      ],
+      "attack_flows": 1291,
+      "benign_flows": 321,
+      "total_flows": 1612,
+      "benign_pct": 19.9,
+      "attack_bursts": 60,
+      "file": "143.88.6.11.parquet",
+      "flows": 1612,
+      "tactics": {
+        "Credential Access": 1100,
+        "Reconnaissance": 144,
+        "Defense Evasion": 24,
+        "Initial Access": 23
+      },
+      "ts_min": 1730364130.705449,
+      "ts_max": 1730841068.629575,
+      "span_hours": 132.48,
+      "port_only_accuracy": 0.9758,
+      "overlay": {
+        "shift_seconds": 21081600.0,
+        "shift_days": 244.0,
+        "snap": "day",
+        "hour_of_day_preserved": true,
+        "secondary_inside_primary_window": true,
+        "primary_rows": 321,
+        "secondary_rows": 1291,
+        "primary_span": [
+          1730364130.705449,
+          1730841068.629575
+        ],
+        "secondary_span_after_shift": [
+          1730505637.403566,
+          1730591232.934608
+        ]
+      }
+    },
+    {
+      "anchor_ip": "143.88.12.12",
+      "attack_week": "2024-03-03 - 2024-03-10",
+      "benign_weeks": [
+        "2024-10-27 - 2024-11-03",
+        "2024-11-03 - 2024-11-10"
+      ],
+      "attack_flows": 1200,
+      "benign_flows": 263,
+      "total_flows": 1463,
+      "benign_pct": 18.0,
+      "attack_bursts": 57,
+      "file": "143.88.12.12.parquet",
+      "flows": 1463,
+      "tactics": {
+        "Credential Access": 960,
+        "Reconnaissance": 192,
+        "Initial Access": 24,
+        "Defense Evasion": 24
+      },
+      "ts_min": 1730361644.90254,
+      "ts_max": 1730843081.669853,
+      "span_hours": 133.73,
+      "port_only_accuracy": 0.9727,
+      "overlay": {
+        "shift_seconds": 21168000.0,
+        "shift_days": 245.0,
+        "snap": "day",
+        "hour_of_day_preserved": true,
+        "secondary_inside_primary_window": true,
+        "primary_rows": 263,
+        "secondary_rows": 1200,
+        "primary_span": [
+          1730361644.90254,
+          1730843081.669853
+        ],
+        "secondary_span_after_shift": [
+          1730592242.908645,
+          1730677799.287355
+        ]
+      }
+    },
+    {
+      "anchor_ip": "143.88.1.18",
+      "attack_week": "2024-03-24 - 2024-03-31",
+      "benign_weeks": [
+        "2024-10-27 - 2024-11-03",
+        "2024-11-03 - 2024-11-10"
+      ],
+      "attack_flows": 1505,
+      "benign_flows": 264,
+      "total_flows": 1769,
+      "benign_pct": 14.9,
+      "attack_bursts": 80,
+      "file": "143.88.1.18.parquet",
+      "flows": 1769,
+      "tactics": {
+        "Credential Access": 1071,
+        "Reconnaissance": 339,
+        "Defense Evasion": 47,
+        "Initial Access": 25,
+        "Exfiltration": 23
+      },
+      "ts_min": 1730364420.124048,
+      "ts_max": 1730842343.409476,
+      "span_hours": 132.76,
+      "port_only_accuracy": 0.9757,
+      "overlay": {
+        "shift_seconds": 19180800.0,
+        "shift_days": 222.0,
+        "snap": "day",
+        "hour_of_day_preserved": true,
+        "secondary_inside_primary_window": true,
+        "primary_rows": 264,
+        "secondary_rows": 1505,
+        "primary_span": [
+          1730364420.124048,
+          1730842343.409476
+        ],
+        "secondary_span_after_shift": [
+          1730420362.665819,
+          1730764021.329492
+        ]
+      }
+    }
+  ],
+  "excluded": [
+    {
+      "anchor_ip": "143.88.10.10",
+      "max_attack_bursts": 1,
+      "reason": "no attack week with >= 20 bursts"
+    },
+    {
+      "anchor_ip": "143.88.5.11",
+      "max_attack_bursts": 3,
+      "reason": "no attack week with >= 20 bursts"
+    },
+    {
+      "anchor_ip": "143.88.11.11",
+      "max_attack_bursts": 9,
+      "reason": "no attack week with >= 20 bursts"
+    },
+    {
+      "anchor_ip": "143.88.3.12",
+      "max_attack_bursts": 3,
+      "reason": "no attack week with >= 20 bursts"
+    }
+  ]
+}
